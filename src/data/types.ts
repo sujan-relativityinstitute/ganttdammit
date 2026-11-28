@@ -1,0 +1,62 @@
+// Row shapes mirror src-tauri/migrations/*.sql exactly. Keep them in sync.
+
+export interface Project {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type TaskType = "task" | "project" | "milestone";
+
+export interface TaskRow {
+  id: string;
+  project_id: string;
+  parent_id: string | null;
+  text: string;
+  type: TaskType;
+  /** 'YYYY-MM-DD HH:MM', local time — matches gantt.config.date_format */
+  start_date: string;
+  duration: number;
+  progress: number;
+  sort_order: number;
+  is_open: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 0 FS, 1 SS, 2 FF, 3 SF (dhtmlx convention) */
+export type LinkType = 0 | 1 | 2 | 3;
+
+export interface LinkRow {
+  id: string;
+  project_id: string;
+  source_task_id: string;
+  target_task_id: string;
+  type: LinkType;
+  lag: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Fields the caller supplies; the store stamps created_at / updated_at. */
+export type TaskInput = Omit<TaskRow, "created_at" | "updated_at">;
+export type LinkInput = Omit<LinkRow, "created_at" | "updated_at">;
+
+export interface ProjectData {
+  tasks: TaskRow[];
+  links: LinkRow[];
+}
+
+/** On-disk export format (File > Export). Versioned so imports can migrate. */
+export interface ProjectBundle {
+  format: "ganttdammit";
+  version: 1;
+  exported_at: string;
+  project: Project;
+  tasks: TaskRow[];
+  links: LinkRow[];
+}
+
+export const newId = (): string => crypto.randomUUID();
+export const nowIso = (): string => new Date().toISOString();

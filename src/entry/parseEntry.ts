@@ -1,0 +1,167 @@
+/**
+ * Quick-entry parser for the tasklist's inline editor.
+ *
+ *   "Design review [11/20, 11/24]"  -> name "Design review", Nov 20 – Nov 24 (inclusive, 5 days)
+ *   "Build [20 Nov, 7]"             -> name "Build", starts Nov 20, 7 days
+ *   "Ship [, 3]"                    -> keep start, 3 days
+ *   "Kickoff [tomorrow]"            -> starts tomorrow, keep duration
+ *
+ * Rules:
+ * - The first [...] anywhere in the text holds the dates; the rest is the name.
+ * - Inside: [start, end-or-duration]. Separator: "," or ";" or "-" (also – —).
+ *   Either side may be blank. "-" inside a date (11-20-26) is read as part of the date.
+ * - Second value: a plain integer (optionally "d"/"days") is a duration in days,
+ *   "2w"/"2 weeks" is weeks; anything else must be a date and is the inclusive end day.
+ *   Exception: a trailing 4-digit number is read as a year ("[Nov 20, 2026]").
+ * - Dates: 11/20/26, 11/20/2026, 11/20, 2026-11-20, 20 Nov, Nov 20, 20 November 2026,
+ *   Nov 20 2026, 20nov, today, tomorrow, yesterday. Numeric dates are month/day (US).
+ * - No year: current year, unless that lands more than 90 days in the past, then next year
+ *   (so typing "1/5" in late November means January of next year).
+ */
+
+export interface ParsedEntry {
+  /** Text with the [...] removed and whitespace tidied. May be "". */
+  name: string;
+  /** Local midnight. */
+  start?: Date;
+  /** Inclusive last day, local midnight. Mutually exclusive with `duration`. */
+  end?: Date;
+  /** Days. */
+  duration?: number;
+  /** Set when the brackets couldn't be understood; name is still usable. */
+  error?: string;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const DAY_MS = 86_400_000;
+
+export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+
+/** Whole days from a to b (local dates; DST-safe). */
+export const daysBetween = (a: Date, b: Date) =>
+  Math.round((startOfDay(b).getTime() - startOfDay(a).getTime()) / DAY_MS);
+
+function monthIndex(word: string): number {
+  const w = word.toLowerCase().replace(/\.$/, "");
+  if (w.length < 3) return -1;
+  // "sept" is a common spelling that isn't a prefix of "september" truncated to 3
+  return MONTHS.findIndex((m, i) => {
+    const full = ["january", "february", "march", "april", "may", "june", "july",
+      "august", "september", "october", "november", "december"][i];
+    return full.startsWith(w) || (w === "sept" && m === "sep");
+  });
+}
+
+function makeDate(year: number | null, month: number, day: number, today: Date): Date | null {
+  const explicitYear = year !== null;
+  let y = year ?? today.getFullYear();
+  if (y < 100) y += 2000;
+  const d = new Date(y, month, day);
+  if (d.getMonth() !== month || d.getDate() !== day) return null; // e.g. 2/30
+  if (!explicitYear && daysBetween(d, today) > 90) d.setFullYear(y + 1);
+  return d;
+}
+
+export function parseDate(raw: string, today: Date = new Date()): Date | null {
+  const s = raw
+    .trim()
+    .toLowerCase()
+    .replace(/(\d)(st|nd|rd|th)\b/g, "$1") // 20th -> 20
+    .replace(/\s+/g, " ");
+  if (!s) return null;
+
+  const t0 = startOfDay(today);
+  if (s === "today" || s === "tod") return t0;
+  if (s === "tomorrow" || s === "tmrw" || s === "tom") return new Date(t0.getTime() + DAY_MS);
+  if (s === "yesterday") return new Date(t0.getTime() - DAY_MS);
+
+  let m: RegExpMatchArray | null;
+
+  // 2026-11-20
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)))
+    return makeDate(+m[1], +m[2] - 1, +m[3], t0);
+
+  // 11/20, 11/20/26, 11-20-2026, 11.20.26  (month first)
+  if ((m = s.match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/)))
+    return makeDate(m[3] ? +m[3] : null, +m[1] - 1, +m[2], t0);
+
+  // 20 nov, 20nov, 20 november 2026, 20-nov-26
+  if ((m = s.match(/^(\d{1,2})[ -]?([a-z]+)\.?(?:[ ,-]+(\d{2}|\d{4}))?$/))) {
+    const mi = monthIndex(m[2]);
+    if (mi >= 0) return makeDate(m[3] ? +m[3] : null, mi, +m[1], t0);
+  }
+
+  // nov 20, nov 20 2026, november 20, 2026
+  if ((m = s.match(/^([a-z]+)\.?[ -]?(\d{1,2})(?:[ ,-]+(\d{2}|\d{4}))?$/))) {
+    const mi = monthIndex(m[1]);
+    if (mi >= 0) return makeDate(m[3] ? +m[3] : null, mi, +m[2], t0);
+  }
+
+  return null;
+}
+
+/** Returns a day count for "5", "5d", "5 days", "2w", "2 weeks"; otherwise null. */
+export function parseDuration(raw: string): number | null {
+  const s = raw.trim().toLowerCase();
+  let m: RegExpMatchArray | null;
+  if ((m = s.match(/^(\d+)\s*(d|days?)?$/))) return +m[1];
+  if ((m = s.match(/^(\d+)\s*(w|wks?|weeks?)$/))) return +m[1] * 7;
+  return null;
+}
+
+type Second = { end: Date } | { duration: number } | null;
+
+function parseSecond(raw: string, today: Date): Second | "bad" {
+  if (!raw.trim()) return null;
+  const n = parseDuration(raw);
+  if (n !== null) return n >= 1 ? { duration: n } : "bad";
+  const d = parseDate(raw, today);
+  return d ? { end: d } : "bad";
+}
+
+export function parseEntry(input: string, today: Date = new Date()): ParsedEntry {
+  const open = input.indexOf("[");
+  const close = open >= 0 ? input.indexOf("]", open) : -1;
+  const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
+
+  if (open < 0) return { name: tidy(input) };
+  if (close < 0) return { name: tidy(input.slice(0, open)), error: "Missing ]" };
+
+  const name = tidy(input.slice(0, open) + " " + input.slice(close + 1));
+  const inside = input.slice(open + 1, close);
+  if (!inside.trim()) return { name };
+
+  // Separators can also appear inside dates ("Nov 20, 2026", "11-20-26"), so
+  // build candidate readings in priority order and take the first where both
+  // halves make sense:
+  //   1. split at a ";"            (never part of a date)
+  //   2. whole thing as one date, if it ends in ", 2026"-style year
+  //   3. split at a ","
+  //   4. whole thing as one date   ("11-20-26", "2026-11-20", "20-nov-26")
+  //   5. split at a "-", "–" or "—"
+  const at = (re: RegExp): [string, string][] =>
+    [...inside.matchAll(re)].map((x) => [inside.slice(0, x.index!), inside.slice(x.index! + x[0].length)]);
+  const whole: [string, string] = [inside, ""];
+  const splits: [string, string][] = [
+    ...at(/;/g),
+    ...(/,\s*\d{4}\s*$/.test(inside) ? [whole] : []),
+    ...at(/,/g),
+    whole,
+    ...at(/[-–—]/g),
+  ];
+
+  for (const [a, b] of splits) {
+    const start = a.trim() ? parseDate(a, today) : undefined;
+    if (start === null) continue;
+    const second = parseSecond(b, today);
+    if (second === "bad") continue;
+    if (start && second && "end" in second && second.end < start)
+      return { name, error: "End date is before start date" };
+    return { name, start, ...(second ?? {}) };
+  }
+
+  // Report against the most likely intended split: first separator found.
+  const [a, b] = splits.find((s) => s !== whole) ?? whole;
+  if (a.trim() && !parseDate(a, today)) return { name, error: `Can't read date "${a.trim()}"` };
+  return { name, error: `Can't read "${b.trim()}" as an end date or number of days` };
+}

@@ -25,7 +25,8 @@ import {
  *   FF  successor.end   >= predecessor.end   + lag
  *   SF  successor.end   >= predecessor.start + lag
  *
- * Tasks are only ever pushed later, never pulled earlier. Summaries move by
+ * `enforce` only pushes later. `relax` lets pushed tasks come back toward
+ * where the user put them when a constraint loosens. Summaries move by
  * shifting all their subtasks.
  */
 
@@ -105,10 +106,12 @@ export function enforce(d: Draft, seeds: Iterable<Id>): EnforceResult {
 }
 
 /**
- * After a dependency is removed: let `seeds` and everything downstream of them
- * go back to their planned (pre-push) starts, then re-apply the links that
- * remain. A task held by another dependency only comes back as far as that
- * one allows. Only tasks that had been pushed move.
+ * Re-settle `seeds` and everything downstream of them after an edit that may
+ * have loosened a constraint (a link removed, a gating task moved earlier or
+ * shortened): each one goes back to its planned (pre-push) start, then the
+ * remaining links push it as far as they require. So dependents follow a
+ * gating task back, unless another gating task holds them. Only tasks that
+ * had been pushed can move earlier, and never earlier than their planned start.
  */
 export function relax(d: Draft, seeds: Iterable<Id>): EnforceResult {
   const p = d.project;

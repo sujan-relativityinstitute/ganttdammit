@@ -4,6 +4,9 @@
   --bar: #4f7cf7;
   --bar-text: #fff;
   --summary: #23b46d;
+  --bracket: #a3acb6;
+  --bracket-selected: #6e7781;
+  --task-label: #8c959f;
   --link: #8a96a3;
   --grid: #eef1f4;
   --weekend: #f8f9fb;
@@ -116,41 +119,45 @@
   background: var(--bar); color: var(--bar-text);
   border-radius: var(--bar-radius); font-size: 13px; cursor: grab;
 }
-/* A super-task isn't a bar: it's a downward bracket spanning its subtasks,
-   with its name above. The box stays full size so it can still be dragged and
-   linked; the line sits at the box's middle, where links attach. */
-.gd-bar.summary {
-  background: transparent; color: var(--fg);
-  align-items: flex-start; font-size: 12px; font-weight: 600;
+/* Every task's name sits just left of its bar (or bracket): small, grey, right-aligned. */
+.gd-bar-text {
+  position: absolute; right: 100%; top: 0; width: max-content; max-width: 240px;
+  margin-right: 19px; line-height: 24px; /* = BAR_H; clear of the start link circle */
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right;
+  font-size: 11px; font-weight: 500; color: var(--task-label); pointer-events: none;
 }
-.gd-bar.summary .gd-bar-text { line-height: 1; margin-top: -3px; }
+/* A super-task isn't a bar: it's a grey downward bracket spanning its
+   subtasks. The box stays
+   full size so it can still be dragged and linked; the bracket's top sits at
+   the box's middle, where links attach. */
+.gd-bar.summary { background: transparent; overflow: visible; }
 .gd-bracket {
-  position: absolute; left: 0; right: 0; top: 10px; height: 5px;
-  background: var(--summary); border-radius: 2px 2px 0 0; pointer-events: none;
+  position: absolute; left: 0; top: 9px; overflow: visible; pointer-events: none;
 }
-.gd-bracket::before, .gd-bracket::after {
-  content: ""; position: absolute; top: 5px; width: 7px; height: 9px;
-  background: var(--summary);
+.gd-bracket path {
+  fill: var(--bracket);
 }
-.gd-bracket::before { left: 0; clip-path: polygon(0 0, 100% 0, 0 100%); }
-.gd-bracket::after { right: 0; clip-path: polygon(0 0, 100% 0, 100% 100%); }
 .gd-bar.summary.selected { box-shadow: none; }
-.gd-bar.summary.selected .gd-bracket,
-.gd-bar.summary.selected .gd-bracket::before,
-.gd-bar.summary.selected .gd-bracket::after { background: color-mix(in srgb, var(--summary) 70%, var(--accent)); }
-.gd-bar.selected { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
-.gd-bar-text { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.gd-bar.summary.selected .gd-bracket path { fill: var(--bracket-selected); }
 .gd-resize { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
 .gd-resize.l { left: 0; }
 .gd-resize.r { right: 0; }
+/* Three hover zones per bar: the middle moves it (grab), the edges resize it
+   (ew-resize), and a strip just outside each end links it: only there does the
+   circle appear. The circle sits 5px clear of the bar. */
+.gd-link-zone {
+  position: absolute; top: -4px; bottom: -4px; width: 18px; cursor: crosshair;
+}
+.gd-link-zone.start { right: 100%; }
+.gd-link-zone.end { left: 100%; }
 .gd-link-handle {
   position: absolute; top: 50%; width: 10px; height: 10px; margin-top: -5px;
   border: 2px solid var(--link); border-radius: 50%; background: var(--bg);
-  cursor: crosshair; opacity: 0; transition: opacity 0.1s;
+  opacity: 0; transition: opacity 0.1s; pointer-events: none;
 }
-.gd-link-handle.start { left: -15px; }
-.gd-link-handle.end { right: -15px; }
-.gd-bar:hover .gd-link-handle { opacity: 1; }
+.gd-link-zone.start .gd-link-handle { right: 5px; }
+.gd-link-zone.end .gd-link-handle { left: 5px; }
+.gd-link-zone:hover .gd-link-handle { opacity: 1; }
 
 /* under the bars, so link lines never cover a bar's resize or link handles */
 .gd-links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 1; }

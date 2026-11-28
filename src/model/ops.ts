@@ -1,4 +1,4 @@
-import type { ParsedEntry } from "../entry/parseEntry";
+import { durationDays, type ParsedEntry } from "../entry/parseEntry";
 import { newId } from "../data/types";
 import {
   addDays,
@@ -19,7 +19,10 @@ import { enforce, linkProblem, relax, type EnforceResult } from "./schedule";
 
 /**
  * Every change the UI can make, as functions on a Draft. Each one leaves the
- * project consistent: sibling order renumbered, dependencies enforced.
+ * project consistent: sibling order renumbered, dependencies enforced. Edits
+ * that move or remove things re-settle what's downstream (`relax`): each
+ * dependent sits as early as its gating tasks allow, but never earlier than
+ * where the user last put it.
  */
 
 export const DEFAULT_TASK_NAME = "Task name";
@@ -76,8 +79,9 @@ export function deleteTask(d: Draft, id: Id) {
   }
   for (const x of doomed) d.removeTask(x);
   d.setOrder(siblings(d, t.parentId));
-  // Tasks this one was holding back go back to where they were.
-  return relax(d, freed);
+  // Tasks this one was holding back (directly, or through a summary that
+  // just shrank) go back toward where they were.
+  return relax(d, t.parentId && d.tasks[t.parentId] ? [...freed, t.parentId] : freed);
 }
 
 /** Drop links between a task and its own parent/child: they mean nothing. Returns their targets. */
@@ -107,9 +111,8 @@ export function moveTo(d: Draft, id: Id, parentId: Id | null, index: number): Op
   d.setOrder(to);
   if (parentId) d.updateTask(parentId, { isOpen: true });
   const freed = dropAncestorLinks(d, id);
-  // The old parent may have shrunk, the new one grown: re-check everything near.
-  const r = enforce(d, [id, ...(t.parentId ? [t.parentId] : []), ...(parentId ? [parentId] : [])]);
-  return freed.length ? relax(d, freed) : r;
+  // The old parent may have shrunk, the new one grown: re-settle everything near.
+  return relax(d, [id, ...(t.parentId ? [t.parentId] : []), ...(parentId ? [parentId] : []), ...freed]);
 }
 
 /** Make `id` a subtask of the task above it (same level). */
@@ -139,14 +142,15 @@ export function applyEntry(d: Draft, id: Id, p: ParsedEntry): OpResult {
   if (!p.error) {
     const start = p.start ?? t.start;
     if (p.start) patch.start = p.start;
-    if (p.duration) patch.duration = p.duration;
+    const days = durationDays(p, start);
+    if (days) patch.duration = days;
     else if (p.end) {
       if (p.end < start) return { error: "End date is before the task's start date" };
       patch.duration = daysBetween(start, p.end) + 1;
     }
   }
   d.updateTask(id, patch);
-  return enforce(d, [id]);
+  return relax(d, [id]);
 }
 
 /** Problem with a quick entry for this task, or null. (Same checks applyEntry makes.) */
@@ -171,7 +175,7 @@ export function moveDates(d: Draft, id: Id, start: Date): OpResult {
   if (!delta) return {};
   if (!hasChildren(p, id)) {
     d.updateTask(id, { start: addDays(d.task(id).start, delta) });
-    return enforce(d, [id]);
+    return relax(d, [id]);
   }
   // Moving a summary carries each subtask's remembered position along with it.
   const leaves = descendantsOf(p, id).filter((c) => !hasChildren(p, c));
@@ -179,14 +183,14 @@ export function moveDates(d: Draft, id: Id, start: Date): OpResult {
     const t = d.task(c);
     d.updateTask(c, { start: addDays(t.start, delta), planned: addDays(t.planned, delta) });
   }
-  return enforce(d, [id, ...leaves]);
+  return relax(d, [id, ...leaves]);
 }
 
 /** Change a plain task's start and/or duration (bar resize). */
 export function resize(d: Draft, id: Id, start: Date, duration: number): OpResult {
   if (hasChildren(d.project, id)) return { error: "A summary's length comes from its subtasks." };
   d.updateTask(id, { start: startOfDay(start), duration: Math.max(1, Math.round(duration)) });
-  return enforce(d, [id]);
+  return relax(d, [id]);
 }
 
 export function addLink(d: Draft, source: Id, target: Id, type: LinkType = FS, lag = 0): OpResult & { id?: Id } {

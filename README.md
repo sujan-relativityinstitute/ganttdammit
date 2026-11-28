@@ -19,6 +19,8 @@ Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**.
   - `Design review [11/20, 11/24]` covers Nov 20 to 24, inclusive (5 days)
   - `Build [20 Nov; 7]` starts Nov 20 and runs 7 days
   - `QA [12/1 - 2w]` starts Dec 1 and runs 14 days
+  - `Pilot [1/25, 4m]` starts Jan 25 and runs 4 calendar months, through May 24
+  - The length can be plain days (`4`, `4d`, `4 days`), weeks (`4w`, `4 weeks`) or months (`4m`, `4mo`, `4 months`)
   - `Ship [, 3]` keeps the start date and makes it 3 days
 - Separators: `,` `;` or `-` (also `–` `—`). Dates: `11/20/26`, `11/20`, `2026-11-20`, `20 Nov`, `Nov 20, 2026`, `today`, `tomorrow`… Numeric dates are month/day. With no year, the current year is used, unless that date is more than 90 days ago, in which case it's next year.
 - **Enter** saves. Enter on an empty field keeps the defaults: "Task name", starting today, 5 days.
@@ -28,16 +30,20 @@ Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**.
 - **Escape** on a just-added task removes it. On an existing task, Escape cancels the edit.
 - **Double-click** a task (row or bar) to edit it the same way. Unnamed tasks open blank.
 - **Super-tasks and subtasks.** **Tab** makes the selected task a subtask of the task above it, and **Shift+Tab** moves it out one level. Both also work while you're typing a name, so you can build an outline from the keyboard. The row ⋯ menu and dragging rows in the tasklist do the same.
-- A task with subtasks becomes a summary. On the timeline it's drawn as a green downward bracket, not a bar, spanning its subtasks automatically, with its name above. It can still be dragged (moving all its subtasks) and linked. When its last subtask leaves, it goes back to a normal task with its own dates. No dependency link is kept between a task and its own parent.
-- **Dependencies are enforced.** A dependent task can never start before its gating task ends (or the equivalent for start-to-start, finish-to-finish and start-to-finish links, including lag). Linking, moving, resizing or re-dating a task pushes everything downstream later, cascading through the chain. Tasks are only pushed later, never pulled earlier, except when a dependency is removed: each task remembers where you last put it, so removing a link (or deleting the task holding it back) moves the tasks it pushed, and everything downstream of them, back there, as far as their other dependencies allow. Dragging a dependent task too early snaps it back. Links that would form a loop, or connect a task to its own parent or subtask, are refused.
+- A task with subtasks becomes a summary. On the timeline it's drawn as a grey downward bracket with tapered legs, not a bar, spanning its subtasks automatically. It can still be dragged (moving all its subtasks) and linked. When its last subtask leaves, it goes back to a normal task with its own dates. No dependency link is kept between a task and its own parent.
+- **Dependencies are enforced.** A dependent task can never start before its gating task ends (or the equivalent for start-to-start, finish-to-finish and start-to-finish links, including lag). Linking, moving, resizing or re-dating a task pushes everything downstream later, cascading through the chain. Each task remembers where you last put it. When a constraint loosens (you move a gating task earlier, shorten it, remove a link, or delete the task holding it back), the tasks it had pushed follow it back, cascading downstream, as far as their other gating tasks allow and never earlier than where you put them. Dragging a dependent task too early snaps it back. Links that would form a loop, or connect a task to its own parent or subtask, are refused.
 - Finish-to-start dependencies are drawn as a ┐: out of the end of a bar, then down onto the next bar, just inside its left edge.
 - **On the timeline:** drag a bar to move it, or drag its left or right edge to change its dates. Hover a bar to show a small circle at each end, and drag from a circle onto another bar to link them. End → start is finish-to-start, and the other combinations give the other three link types. Double-click a link to delete it. The red line marks today, and weekends are shaded in the Day scale.
 - **In the tasklist:** drag a row up or down to reorder it. ▸/▾ collapses or expands a summary.
 - **Undo / Redo:** ⌘Z and ⇧⌘Z (Ctrl+Z and Ctrl+Y elsewhere), or the toolbar buttons. History holds the last **30** changes for the open project, and it starts fresh when you switch projects or reload. Adding a task and typing its name count as one step, so a typed list undoes one row at a time. Expanding or collapsing a summary isn't an undo step. While you're typing in a field, ⌘Z undoes your typing as usual.
-- The tasklist shows task names only. Dates and durations are on the timeline.
+- The tasklist shows task names only. Dates and durations are on the timeline, where each bar's name sits just to its left in small grey type.
 - The Day/Week/Month buttons pick the timeline scale. The slider under them sets the zoom within that scale.
 
 Parser rules and examples are in `src/entry/parseEntry.ts`, with tests in `parseEntry.test.ts` (`npm test`).
+
+## Projects
+
+The project control at the top left is one field. It shows the current project's name, and you type in it to rename. **▾** (or ↓ in the field) lists your projects, most recently changed first, with **New project…** at the bottom. That empties the field for the new name: Enter creates it, and Escape cancels.
 
 ## Run it
 
@@ -60,7 +66,8 @@ Needs Rust via rustup, plus `npm run tauri dev` / `npm run tauri build`. It stor
 
 ```
 src/
-  App.tsx                    toolbar: project picker, rename, new/delete, import/export, zoom
+  App.tsx                    toolbar: project picker, delete, undo/redo, import/export, zoom
+  ProjectPicker.tsx          one field to rename the project, ▾ to switch or start a new one
   model/                     pure TypeScript, no UI: the rules live here and are unit-tested
     project.ts               Task/Link types, tree queries, summary spans, copy-on-write Draft + diff
     ops.ts                   every edit: create/delete/indent/outdent/move, quick entry, links, drag/resize

@@ -4,6 +4,7 @@ import { openBundleFromFile, saveBundleToFile } from "./data/files";
 import { Chart, type ChartApi, type ZoomLevel } from "./chart/Chart";
 import { columnWidth } from "./chart/scale";
 import { confirmDialog } from "./confirm";
+import { ProjectPicker } from "./ProjectPicker";
 import "./App.css";
 
 export default function App() {
@@ -54,10 +55,11 @@ export default function App() {
     if (store) fn(store).catch(report);
   };
 
-  const onNew = run(async (s) => {
-    const p = await s.createProject("Untitled project");
-    await refresh(s, p.id);
-  });
+  const onCreate = (name: string) =>
+    run(async (s) => {
+      const p = await s.createProject(name);
+      await refresh(s, p.id);
+    })();
 
   const onRename = async (name: string) => {
     if (!store || !current) return;
@@ -90,28 +92,13 @@ export default function App() {
       <header className="toolbar">
         <span className="brand">GanttDammit</span>
 
-        <select
-          aria-label="Project"
-          value={currentId ?? ""}
-          onChange={(e) => setCurrentId(e.target.value)}
-        >
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
-          ))}
-        </select>
-
-        {current && (
-          <input
-            key={current.id + current.name}
-            className="project-name"
-            aria-label="Project name"
-            defaultValue={current.name}
-            onBlur={(e) => onRename(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          />
-        )}
-
-        <button onClick={onNew}>New</button>
+        <ProjectPicker
+          projects={projects}
+          current={current}
+          onSelect={setCurrentId}
+          onRename={onRename}
+          onCreate={onCreate}
+        />
         <button onClick={onDelete} disabled={!current}>Delete</button>
         <span className="sep" />
         <button

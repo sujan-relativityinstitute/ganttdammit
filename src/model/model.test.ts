@@ -103,13 +103,41 @@ describe("dependencies", () => {
     expect(span(p, ids.C)).toBe("12/9-12/10");
   });
 
-  it("moving a predecessor later pushes; earlier doesn't pull", () => {
+  it("dependents follow a predecessor later and back, but not past where they were put", () => {
     const { project, ids } = chain();
     let p = edit(project, (d) => addLink(d, ids.A, ids.B)).project;
     p = edit(p, (d) => moveDates(d, ids.A, D(12, 10))).project;
     expect(span(p, ids.B)).toBe("12/15-12/17");
+    expect(span(p, ids.C)).toBe("12/18-12/19");
     p = edit(p, (d) => moveDates(d, ids.A, D(12, 1))).project;
+    expect(span(p, ids.B)).toBe("12/6-12/8");
+    expect(span(p, ids.C)).toBe("12/9-12/10");
+    p = edit(p, (d) => moveDates(d, ids.A, D(11, 1))).project;
+    expect(span(p, ids.B)).toBe("11/28-11/30"); // its own spot
+    expect(span(p, ids.C)).toBe("12/2-12/3");
+  });
+
+  it("another gating task holds a dependent when one moves back", () => {
+    const { project, ids } = chain();
+    let p = edit(project, (d) => {
+      const x = createTask(d, { parentId: null, start: D(12, 1) });
+      d.updateTask(x, { text: "X", duration: 9 }); // ends 12/9
+      addLink(d, ids.A, ids.B);
+      addLink(d, x, ids.B);
+    }).project;
+    p = edit(p, (d) => moveDates(d, ids.A, D(12, 10))).project;
     expect(span(p, ids.B)).toBe("12/15-12/17");
+    p = edit(p, (d) => moveDates(d, ids.A, D(12, 1))).project;
+    expect(span(p, ids.B)).toBe("12/10-12/12"); // X still holds it
+  });
+
+  it("shortening a predecessor lets dependents come back", () => {
+    const { project, ids } = chain();
+    let p = edit(project, (d) => addLink(d, ids.A, ids.B)).project;
+    p = edit(p, (d) => resize(d, ids.A, D(12, 1), 8)).project;
+    expect(span(p, ids.B)).toBe("12/9-12/11");
+    p = edit(p, (d) => resize(d, ids.A, D(12, 1), 3)).project;
+    expect(span(p, ids.B)).toBe("12/4-12/6");
   });
 
   it("a dependent dragged too early snaps back", () => {
@@ -261,6 +289,14 @@ describe("removing a dependency", () => {
 });
 
 describe("quick entry", () => {
+  it("[1/25, 4m] makes the task run through May 24", () => {
+    const { project, ids } = build((d, ids) => task(d, ids, "A", D(12, 1), 2));
+    const p = edit(project, (d) => applyEntry(d, ids.A, parseEntry("A [1/25/27, 4m]"))).project;
+    expect(p.tasks[ids.A].duration).toBe(120);
+    const e = new Date(p.tasks[ids.A].start.getTime()); e.setDate(e.getDate() + 119);
+    expect(e).toEqual(new Date(2027, 4, 24));
+  });
+
   it("applies name and dates", () => {
     const { project, ids } = build((d, ids) => task(d, ids, "T", D(12, 1), 5));
     const p = edit(project, (d) => applyEntry(d, ids.T, parseEntry("Design [12/3; 4]", D(11, 27)))).project;

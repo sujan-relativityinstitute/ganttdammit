@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDate, parseDuration, parseEntry } from "./parseEntry";
+import { addMonths, durationDays, parseDate, parseDuration, parseEntry, parseMonths } from "./parseEntry";
 
 const TODAY = new Date(2026, 10, 27, 15, 30); // Fri 27 Nov 2026, mid-afternoon
 const d = (y: number, m: number, day: number) => new Date(y, m - 1, day);
@@ -108,6 +108,11 @@ describe("parseEntry", () => {
 
   it("only brackets, no name", () => {
     expect(parseEntry("[12/1, 2w]", TODAY)).toEqual({ name: "", start: d(2026, 12, 1), duration: 14 });
+    expect(parseEntry("[1/25, 4d]", TODAY)).toEqual({ name: "", start: d(2027, 1, 25), duration: 4 });
+    expect(parseEntry("[1/25; 4w]", TODAY)).toEqual({ name: "", start: d(2027, 1, 25), duration: 28 });
+    expect(parseEntry("[1/25, 4m]", TODAY)).toEqual({ name: "", start: d(2027, 1, 25), months: 4 });
+    expect(parseEntry("[1/25 - 2 months]", TODAY)).toEqual({ name: "", start: d(2027, 1, 25), months: 2 });
+    expect(parseEntry("[, 3mo]", TODAY)).toEqual({ name: "", months: 3 });
   });
 
   it("errors keep the name", () => {
@@ -117,4 +122,17 @@ describe("parseEntry", () => {
     expect(parseEntry("A [12/1, 0]", TODAY).error).toBeDefined();
     expect(parseEntry("A [12/1", TODAY)).toEqual({ name: "A", error: "Missing ]" });
   });
+});
+
+describe("months", () => {
+  it("a month is a calendar month: Jan 25 + 4m runs through May 24", () => {
+    expect(durationDays({ months: 4 }, d(2027, 1, 25))).toBe(120);
+  });
+  it("a day the month lacks clamps to its end", () => {
+    expect(addMonths(d(2027, 1, 31), 1)).toEqual(d(2027, 2, 28));
+    expect(durationDays({ months: 1 }, d(2027, 1, 31))).toBe(28);
+  });
+  it("plain days win when given", () => expect(durationDays({ duration: 4 }, d(2027, 1, 25))).toBe(4));
+  it.each(["4m", "4mo", "4 mos", "4 months", "1 month"])("%s reads as months", (s) => expect(parseMonths(s)).not.toBeNull());
+  it("a month name isn't a length: [1/25, 4 mar] is not months", () => expect(parseMonths("4 mar")).toBeNull());
 });

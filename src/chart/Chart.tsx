@@ -651,7 +651,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
               >
-                {isSummary && <span className="gd-bracket" />}
+                {isSummary && <Bracket width={b.width} />}
                 <span className="gd-bar-text">{t.text}</span>
                 {!isSummary && (
                   <>
@@ -659,8 +659,13 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
                     <span className="gd-resize r" onPointerDown={(ev) => onBarPointerDown(ev, t.id, "resize-r")} />
                   </>
                 )}
-                <span className="gd-link-handle start" title="Drag to another task to link" onPointerDown={(ev) => onLinkHandleDown(ev, t.id, "start")} />
-                <span className="gd-link-handle end" title="Drag to another task to link" onPointerDown={(ev) => onLinkHandleDown(ev, t.id, "end")} />
+                {/* Just outside each end: hovering shows the link circle, dragging from anywhere here links. */}
+                <span className="gd-link-zone start" title="Drag to another task to link" onPointerDown={(ev) => onLinkHandleDown(ev, t.id, "start")}>
+                  <span className="gd-link-handle" />
+                </span>
+                <span className="gd-link-zone end" title="Drag to another task to link" onPointerDown={(ev) => onLinkHandleDown(ev, t.id, "end")}>
+                  <span className="gd-link-handle" />
+                </span>
               </div>
             );
           })}
@@ -707,6 +712,38 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
       ))}
     </div>
     </div>
+  );
+}
+
+/**
+ * A super-task on the timeline: a downward bracket the width of its subtasks.
+ * A bar along the top with a tapered leg at each end. Each leg flares outward:
+ * its sharp tip sits exactly on the span's edge (the start or end date), and
+ * both its sides slope back in to meet the bar, where the corners are rounded
+ * inside and out.
+ */
+function Bracket({ width }: { width: number }) {
+  const w = Math.max(width, 24), t = 5, h = 15;
+  const flare = 4; // how far in from the tip the outer side meets the bar
+  const leg = Math.min(11, w / 2 - 1); // where the inner side meets the bar
+  const R = 6; // outer corner: how far down the leg it starts...
+  const Rx = 8; // ...and how far along the bar it ends (wider = shallower)
+  const r = 3; // inner corner, measured along each edge
+  const lo = Math.hypot(flare, h), ox = flare - (flare / lo) * R, oy = (h / lo) * R; // on the outer side, R from its corner
+  const li = Math.hypot(leg, h - t), ix = (leg / li) * r, iy = ((h - t) / li) * r; // step along the inner side
+  const d = [
+    `M 0 ${h}`, // left tip (sharp), on the start date
+    `L ${ox} ${oy} Q ${flare} 0 ${flare + Rx} 0`, // outer top-left, rounded
+    `H ${w - flare - Rx} Q ${w - flare} 0 ${w - ox} ${oy}`, // outer top-right, rounded
+    `L ${w} ${h}`, // right tip (sharp), on the end date
+    `L ${w - leg + ix} ${t + iy} Q ${w - leg} ${t} ${w - leg - r} ${t}`, // inner right, rounded
+    `H ${leg + r} Q ${leg} ${t} ${leg - ix} ${t + iy}`, // inner left, rounded
+    "Z",
+  ].join(" ");
+  return (
+    <svg className="gd-bracket" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+      <path d={d} />
+    </svg>
   );
 }
 

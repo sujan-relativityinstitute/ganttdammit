@@ -11,7 +11,8 @@
  * - Inside: [start, end-or-duration]. Separator: "," or ";" or "-" (also – —).
  *   Either side may be blank. "-" inside a date (11-20-26) is read as part of the date.
  * - Second value: a plain integer (optionally "d"/"days") is a duration in days,
- *   "2w"/"2 weeks" is weeks; anything else must be a date and is the inclusive end day.
+ *   "2w"/"2 weeks" is weeks, "2m"/"2mo"/"2 months" is calendar months (Jan 25 + 4m
+ *   runs through May 24); anything else must be a date and is the inclusive end day.
  *   Exception: a trailing 4-digit number is read as a year ("[Nov 20, 2026]").
  * - Dates: 11/20/26, 11/20/2026, 11/20, 2026-11-20, 20 Nov, Nov 20, 20 November 2026,
  *   Nov 20 2026, 20nov, today, tomorrow, yesterday. Numeric dates are month/day (US).
@@ -28,6 +29,8 @@ export interface ParsedEntry {
   end?: Date;
   /** Days. */
   duration?: number;
+  /** Calendar months; turned into days once the start is known (`durationDays`). */
+  months?: number;
   /** Set when the brackets couldn't be understood; name is still usable. */
   error?: string;
 }
@@ -109,10 +112,32 @@ export function parseDuration(raw: string): number | null {
   return null;
 }
 
-type Second = { end: Date } | { duration: number } | null;
+/** Returns a month count for "4m", "4mo", "4 mos", "4 months"; otherwise null. */
+export function parseMonths(raw: string): number | null {
+  const m = raw.trim().toLowerCase().match(/^(\d+)\s*(m|mos?|mths?|months?)$/);
+  return m ? +m[1] : null;
+}
+
+/** `start` plus `n` calendar months; a day the month lacks clamps to its end (Jan 31 + 1 = Feb 28). */
+export function addMonths(start: Date, n: number): Date {
+  const y = start.getFullYear(), m = start.getMonth() + n;
+  const last = new Date(y, m + 1, 0).getDate();
+  return new Date(y, m, Math.min(start.getDate(), last));
+}
+
+/** The entry's length in days for a task starting on `start`, or undefined if it sets none. */
+export function durationDays(p: Pick<ParsedEntry, "duration" | "months">, start: Date): number | undefined {
+  if (p.duration) return p.duration;
+  if (p.months) return daysBetween(start, addMonths(start, p.months));
+  return undefined;
+}
+
+type Second = { end: Date } | { duration: number } | { months: number } | null;
 
 function parseSecond(raw: string, today: Date): Second | "bad" {
   if (!raw.trim()) return null;
+  const mo = parseMonths(raw);
+  if (mo !== null) return mo >= 1 ? { months: mo } : "bad";
   const n = parseDuration(raw);
   if (n !== null) return n >= 1 ? { duration: n } : "bad";
   const d = parseDate(raw, today);
@@ -163,5 +188,5 @@ export function parseEntry(input: string, today: Date = new Date()): ParsedEntry
   // Report against the most likely intended split: first separator found.
   const [a, b] = splits.find((s) => s !== whole) ?? whole;
   if (a.trim() && !parseDate(a, today)) return { name, error: `Can't read date "${a.trim()}"` };
-  return { name, error: `Can't read "${b.trim()}" as an end date or number of days` };
+  return { name, error: `Can't read "${b.trim()}" as an end date or a length (5, 5d, 2w, 3m)` };
 }

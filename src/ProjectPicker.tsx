@@ -1,0 +1,159 @@
+import { useEffect, useRef, useState } from "react";
+import type { Project } from "./data";
+
+/**
+ * One control for the current project: the field shows its name (type to
+ * rename; Enter or leaving the field saves), and the ▾ opens the project list
+ * with "New project…" at the bottom. Choosing that empties the field for the
+ * new name: Enter creates it, Escape cancels.
+ */
+export function ProjectPicker(props: {
+  projects: Project[];
+  current: Project | null;
+  onSelect: (id: string) => void;
+  onRename: (name: string) => void;
+  onCreate: (name: string) => void;
+}) {
+  const { projects, current, onSelect, onRename, onCreate } = props;
+  const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [value, setValue] = useState(current?.name ?? "");
+  const [hi, setHi] = useState(0); // highlighted menu item; projects.length = "New project…"
+  const root = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const skipBlur = useRef(false);
+
+  // Show the current name whenever the project (or its name) changes.
+  useEffect(() => {
+    if (!creating) setValue(current?.name ?? "");
+  }, [current?.id, current?.name, creating]);
+
+  // Close the list on a click anywhere else.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+
+  const openList = () => {
+    setHi(Math.max(0, projects.findIndex((p) => p.id === current?.id)));
+    setOpen(true);
+  };
+
+  const choose = (i: number) => {
+    setOpen(false);
+    if (i === projects.length) {
+      setCreating(true);
+      setValue("");
+      requestAnimationFrame(() => input.current?.focus());
+    } else {
+      setCreating(false);
+      onSelect(projects[i].id);
+    }
+  };
+
+  const finish = () => {
+    if (creating) {
+      setCreating(false);
+      onCreate(value.trim() || "Untitled project");
+    } else if (current) {
+      const name = value.trim();
+      if (name && name !== current.name) onRename(name);
+      else setValue(current.name);
+    }
+  };
+
+  const cancel = () => {
+    setCreating(false);
+    setValue(current?.name ?? "");
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (open) {
+      if (e.key === "ArrowDown") setHi((h) => Math.min(projects.length, h + 1));
+      else if (e.key === "ArrowUp") setHi((h) => Math.max(0, h - 1));
+      else if (e.key === "Enter") choose(hi);
+      else if (e.key === "Escape") setOpen(false);
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "ArrowDown" && !creating) {
+      e.preventDefault();
+      openList();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      finish();
+      skipBlur.current = true;
+      e.currentTarget.blur();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancel();
+      skipBlur.current = true;
+      e.currentTarget.blur();
+    }
+  };
+
+  return (
+    <div className={`project-picker${open ? " open" : ""}`} ref={root}>
+      <input
+        ref={input}
+        aria-label={creating ? "New project name" : "Project name"}
+        placeholder={creating ? "New project name…" : "Project name"}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={() => {
+          if (skipBlur.current) skipBlur.current = false;
+          else finish();
+        }}
+      />
+      <button
+        type="button"
+        className="caret"
+        aria-label="Choose project"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => (open ? setOpen(false) : openList())}
+      >
+        <svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true">
+          <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <ul className="project-menu" role="listbox" aria-label="Projects">
+          {projects.map((p, i) => (
+            <li
+              key={p.id}
+              role="option"
+              aria-selected={p.id === current?.id}
+              className={`${i === hi ? "hi" : ""}${p.id === current?.id ? " current" : ""}`}
+              onMouseEnter={() => setHi(i)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(i)}
+            >
+              <span className="check">{p.id === current?.id ? "✓" : ""}</span>
+              {p.name}
+            </li>
+          ))}
+          <li className="divider" role="separator" />
+          <li
+            role="option"
+            aria-selected={false}
+            className={`new${hi === projects.length ? " hi" : ""}`}
+            onMouseEnter={() => setHi(projects.length)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => choose(projects.length)}
+          >
+            <span className="check">+</span>
+            New project…
+          </li>
+        </ul>
+      )}
+    </div>
+  );
+}

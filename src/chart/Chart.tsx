@@ -478,14 +478,35 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
 
   // Keyboard, when not typing:
   //   ↑ / ↓        move the selection to the row above / below
-  //   ⌥↑ / ⌥↓      move the selected task itself among its siblings
+  //   ⌘↑ / ⌘↓      move the selected task itself among its siblings (Ctrl on PC)
   //   Tab / ⇧Tab   change the selected task's level
+  //   Enter        edit the selected task's name
+  //   Escape       clear the selection
   useEffect(() => {
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
     const onKey = (ev: KeyboardEvent) => {
-      if (editing || ev.metaKey || ev.ctrlKey) return;
-      if (ev.key !== "Tab" && ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
+      // ⌘ on Mac, Ctrl elsewhere, is the "move the task" modifier; the other one is left alone.
+      const mod = isMac ? ev.metaKey : ev.ctrlKey;
+      const other = isMac ? ev.ctrlKey : ev.metaKey;
+      if (editing || other) return;
+      if (!["Tab", "ArrowUp", "ArrowDown", "Enter", "Escape"].includes(ev.key)) return;
+      if (mod && ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
       const t = ev.target as HTMLElement | null;
       if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      if (ev.key === "Escape") {
+        // Popups (calendar, column picker) handle their own Escape first.
+        if (!selected || ev.defaultPrevented || document.querySelector(".dp, .gd-colmenu, .project-menu")) return;
+        setSelected(null);
+        return;
+      }
+      if (ev.key === "Enter") {
+        // A focused button (toolbar, menu) keeps its own Enter.
+        if (!selected || ev.altKey || ev.shiftKey || t?.closest("button, a")) return;
+        if (!proj.current()?.tasks[selected]) return;
+        ev.preventDefault();
+        startEdit(selected, "name");
+        return;
+      }
       const up = ev.key === "ArrowUp";
       const reveal = (id: Id) =>
         requestAnimationFrame(() => document.querySelector(`[data-row-id="${id}"]`)?.scrollIntoView({ block: "nearest" }));
@@ -493,8 +514,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
         if (!selected || ev.altKey) return;
         ev.preventDefault();
         run((d) => (ev.shiftKey ? outdent(d, selected) : indent(d, selected)));
-      } else if (ev.altKey) {
-        if (!selected) return;
+      } else if (mod) {
+        if (!selected || ev.altKey || ev.shiftKey) return;
         ev.preventDefault();
         run((d) => moveStep(d, selected, up ? -1 : 1));
         reveal(selected);
@@ -513,7 +534,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [editing, selected, run, proj]);
+  }, [editing, selected, run, proj, startEdit]);
 
   // ---- tasklist actions -------------------------------------------------------------
   const addAtEnd = () => {

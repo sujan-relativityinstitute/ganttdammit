@@ -1,0 +1,192 @@
+import type { ParsedEntry } from "../entry/parseEntry";
+import { newId } from "../data/types";
+import {
+  addDays,
+  childrenOf,
+  daysBetween,
+  descendantsOf,
+  Draft,
+  FS,
+  hasChildren,
+  isAncestor,
+  spanOf,
+  startOfDay,
+  type Id,
+  type LinkType,
+  type Task,
+} from "./project";
+import { enforce, linkProblem, type EnforceResult } from "./schedule";
+
+/**
+ * Every change the UI can make, as functions on a Draft. Each one leaves the
+ * project consistent: sibling order renumbered, dependencies enforced.
+ */
+
+export const DEFAULT_TASK_NAME = "Task name";
+export const DEFAULT_DURATION = 5;
+
+export type OpResult = EnforceResult & { error?: string };
+
+const siblings = (d: Draft, parentId: Id | null) => childrenOf(d.project, parentId).map((t) => t.id);
+
+/** New task in `parentId` at `index` (default: end), defaults applied. Returns its id. */
+export function createTask(
+  d: Draft,
+  opts: { parentId: Id | null; index?: number; start?: Date; id?: Id },
+): Id {
+  const id = opts.id ?? newId();
+  const order = siblings(d, opts.parentId);
+  const index = Math.max(0, Math.min(opts.index ?? order.length, order.length));
+  d.putTask({
+    id,
+    parentId: opts.parentId,
+    text: DEFAULT_TASK_NAME,
+    start: startOfDay(opts.start ?? new Date()),
+    duration: DEFAULT_DURATION,
+    progress: 0,
+    sortOrder: index,
+    isOpen: true,
+    owner: null,
+  });
+  order.splice(index, 0, id);
+  d.setOrder(order);
+  if (opts.parentId) d.updateTask(opts.parentId, { isOpen: true });
+  enforce(d, [id]);
+  return id;
+}
+
+/** New task right below `id`, same level. */
+export function createBelow(d: Draft, id: Id, start?: Date): Id {
+  const t = d.task(id);
+  const index = siblings(d, t.parentId).indexOf(id) + 1;
+  return createTask(d, { parentId: t.parentId, index, start });
+}
+
+/** Delete a task with all its subtasks and every link touching them. */
+export function deleteTask(d: Draft, id: Id) {
+  const t = d.tasks[id];
+  if (!t) return;
+  const doomed = new Set([id, ...descendantsOf(d.project, id)]);
+  for (const l of Object.values(d.links)) if (doomed.has(l.source) || doomed.has(l.target)) d.removeLink(l.id);
+  for (const x of doomed) d.removeTask(x);
+  d.setOrder(siblings(d, t.parentId));
+}
+
+/** Drop links between a task and its own parent/child: they mean nothing. */
+function dropAncestorLinks(d: Draft, id: Id) {
+  for (const l of Object.values(d.links)) {
+    if (l.source !== id && l.target !== id) continue;
+    const other = l.source === id ? l.target : l.source;
+    if (isAncestor(d.project, other, id) || isAncestor(d.project, id, other)) d.removeLink(l.id);
+  }
+}
+
+/** Move `id` to `parentId` at `index`. Refuses to move a task into its own subtree. */
+export function moveTo(d: Draft, id: Id, parentId: Id | null, index: number): OpResult {
+  const t = d.task(id);
+  if (parentId === id || (parentId && isAncestor(d.project, id, parentId))) return { error: "Can't move a task into itself." };
+  const from = siblings(d, t.parentId).filter((x) => x !== id);
+  if (t.parentId !== parentId) d.setOrder(from);
+  const to = (t.parentId === parentId ? from : siblings(d, parentId)).filter((x) => x !== id);
+  const at = Math.max(0, Math.min(index, to.length));
+  to.splice(at, 0, id);
+  d.updateTask(id, { parentId });
+  d.setOrder(to);
+  if (parentId) d.updateTask(parentId, { isOpen: true });
+  dropAncestorLinks(d, id);
+  // The old parent may have shrunk, the new one grown: re-check everything near.
+  return enforce(d, [id, ...(t.parentId ? [t.parentId] : []), ...(parentId ? [parentId] : [])]);
+}
+
+/** Make `id` a subtask of the task above it (same level). */
+export function indent(d: Draft, id: Id): OpResult {
+  const t = d.task(id);
+  const sibs = siblings(d, t.parentId);
+  const i = sibs.indexOf(id);
+  if (i <= 0) return { error: "Nothing above to indent under." };
+  const newParent = sibs[i - 1];
+  return moveTo(d, id, newParent, siblings(d, newParent).length);
+}
+
+/** Move `id` out one level, to just below its current parent. */
+export function outdent(d: Draft, id: Id): OpResult {
+  const t = d.task(id);
+  if (!t.parentId) return { error: "Already at the top level." };
+  const parent = d.task(t.parentId);
+  const index = siblings(d, parent.parentId).indexOf(parent.id) + 1;
+  return moveTo(d, id, parent.parentId, index);
+}
+
+/** Apply a parsed quick entry ("Name [start, end|days]") to a task. */
+export function applyEntry(d: Draft, id: Id, p: ParsedEntry): OpResult {
+  const t = d.task(id);
+  const patch: Partial<Task> = {};
+  if (p.name) patch.text = p.name;
+  if (!p.error) {
+    const start = p.start ?? t.start;
+    if (p.start) patch.start = p.start;
+    if (p.duration) patch.duration = p.duration;
+    else if (p.end) {
+      if (p.end < start) return { error: "End date is before the task's start date" };
+      patch.duration = daysBetween(start, p.end) + 1;
+    }
+  }
+  d.updateTask(id, patch);
+  return enforce(d, [id]);
+}
+
+/** Problem with a quick entry for this task, or null. (Same checks applyEntry makes.) */
+export function entryProblem(d: { tasks: Record<Id, Task> }, id: Id, p: ParsedEntry): string | null {
+  if (p.error) return p.error;
+  if (p.end && !p.start && p.end < startOfDay(d.tasks[id].start)) return "End date is before the task's start date";
+  return null;
+}
+
+export function setOwner(d: Draft, id: Id, owner: string) {
+  d.updateTask(id, { owner: owner.trim() || null });
+}
+
+export function setOpen(d: Draft, id: Id, isOpen: boolean) {
+  d.updateTask(id, { isOpen });
+}
+
+/** Move a task (summary: all its subtasks) so its span starts on `start`. */
+export function moveDates(d: Draft, id: Id, start: Date): OpResult {
+  const p = d.project;
+  const delta = daysBetween(spanOf(p, id).start, start);
+  if (!delta) return {};
+  const leaves = hasChildren(p, id) ? descendantsOf(p, id).filter((c) => !hasChildren(p, c)) : [id];
+  for (const c of leaves) d.updateTask(c, { start: addDays(d.task(c).start, delta) });
+  return enforce(d, [id, ...leaves]);
+}
+
+/** Change a plain task's start and/or duration (bar resize). */
+export function resize(d: Draft, id: Id, start: Date, duration: number): OpResult {
+  if (hasChildren(d.project, id)) return { error: "A summary's length comes from its subtasks." };
+  d.updateTask(id, { start: startOfDay(start), duration: Math.max(1, Math.round(duration)) });
+  return enforce(d, [id]);
+}
+
+export function addLink(d: Draft, source: Id, target: Id, type: LinkType = FS, lag = 0): OpResult & { id?: Id } {
+  const problem = linkProblem(d.project, { source, target, type });
+  if (problem) return { error: problem };
+  const id = newId();
+  d.putLink({ id, source, target, type, lag });
+  return { ...enforce(d, [target]), id };
+}
+
+export function deleteLink(d: Draft, id: Id) {
+  if (d.links[id]) d.removeLink(id);
+}
+
+/**
+ * Tasklist drag-reorder: put `id` just before `beforeId` as its sibling, or at
+ * the end of the top level when `beforeId` is null.
+ */
+export function moveBefore(d: Draft, id: Id, beforeId: Id | null): OpResult {
+  if (beforeId === id) return {};
+  if (!beforeId) return moveTo(d, id, null, Number.MAX_SAFE_INTEGER);
+  const before = d.task(beforeId);
+  const order = siblings(d, before.parentId).filter((x) => x !== id);
+  return moveTo(d, id, before.parentId, order.indexOf(beforeId));
+}

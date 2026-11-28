@@ -1,0 +1,196 @@
+import { describe, expect, it } from "vitest";
+import {
+  addLink,
+  applyEntry,
+  createBelow,
+  createTask,
+  deleteTask,
+  indent,
+  moveDates,
+  outdent,
+  resize,
+} from "./ops";
+import { edit, emptyProject, spanOf, visibleRows, FF, SS, type Project } from "./project";
+import { enforce } from "./schedule";
+import { parseEntry } from "../entry/parseEntry";
+
+const D = (m: number, d: number) => new Date(2026, m - 1, d);
+const fmt = (x: Date) => `${x.getMonth() + 1}/${x.getDate()}`;
+const span = (p: Project, id: string) => {
+  const s = spanOf(p, id);
+  return `${fmt(s.start)}-${fmt(new Date(s.end.getTime() - 86_400_000))}`;
+};
+const outline = (p: Project) => visibleRows(p).map((r) => "  ".repeat(r.level) + r.task.text);
+
+/** Build a project; returns it plus a name -> id map. */
+function build(fn: (d: import("./project").Draft, ids: Record<string, string>) => void) {
+  const ids: Record<string, string> = {};
+  const { project } = edit(emptyProject(), (d) => fn(d, ids));
+  return { project, ids };
+}
+const task = (d: import("./project").Draft, ids: Record<string, string>, name: string, start: Date, dur: number, parent?: string) => {
+  ids[name] = createTask(d, { parentId: parent ? ids[parent] : null, start });
+  d.updateTask(ids[name], { text: name, duration: dur });
+};
+
+describe("tree operations", () => {
+  it("createBelow adds at the same level, right below", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 2);
+      task(d, ids, "B", D(12, 1), 2);
+    });
+    const r = edit(project, (d) => d.updateTask(createBelow(d, ids.A), { text: "A2" }));
+    expect(outline(r.project)).toEqual(["A", "A2", "B"]);
+  });
+
+  it("indent / outdent", () => {
+    const { project, ids } = build((d, ids) => {
+      for (const n of ["P", "A", "B"]) task(d, ids, n, D(12, 1), 2);
+    });
+    let p = edit(project, (d) => {
+      indent(d, ids.A);
+      indent(d, ids.B);
+    }).project;
+    expect(outline(p)).toEqual(["P", "  A", "  B"]);
+    p = edit(p, (d) => indent(d, ids.B)).project;
+    expect(outline(p)).toEqual(["P", "  A", "    B"]);
+    p = edit(p, (d) => outdent(d, ids.B)).project;
+    expect(outline(p)).toEqual(["P", "  A", "  B"]);
+    expect(edit(p, (d) => expect(indent(d, ids.P).error).toBeDefined()).diff.tasks.size).toBe(0);
+  });
+
+  it("a summary spans its subtasks but keeps its own dates", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "P", D(11, 1), 1);
+      task(d, ids, "A", D(12, 1), 3, "P");
+      task(d, ids, "B", D(12, 10), 2, "P");
+    });
+    expect(span(project, ids.P)).toBe("12/1-12/11");
+    const p = edit(project, (d) => {
+      outdent(d, ids.A);
+      outdent(d, ids.B);
+    }).project;
+    expect(span(p, ids.P)).toBe("11/1-11/1");
+  });
+
+  it("delete removes subtasks and their links", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "P", D(12, 1), 1);
+      task(d, ids, "A", D(12, 1), 2, "P");
+      task(d, ids, "X", D(12, 20), 2);
+      addLink(d, ids.A, ids.X);
+    });
+    const p = edit(project, (d) => deleteTask(d, ids.P)).project;
+    expect(outline(p)).toEqual(["X"]);
+    expect(Object.keys(p.links)).toHaveLength(0);
+  });
+});
+
+describe("dependencies", () => {
+  const chain = () =>
+    build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 5); // 12/1-12/5
+      task(d, ids, "B", D(11, 28), 3);
+      task(d, ids, "C", D(12, 2), 2);
+      addLink(d, ids.B, ids.C);
+    });
+
+  it("linking pushes the dependent and cascades", () => {
+    const { project, ids } = chain();
+    const p = edit(project, (d) => addLink(d, ids.A, ids.B)).project;
+    expect(span(p, ids.B)).toBe("12/6-12/8");
+    expect(span(p, ids.C)).toBe("12/9-12/10");
+  });
+
+  it("moving a predecessor later pushes; earlier doesn't pull", () => {
+    const { project, ids } = chain();
+    let p = edit(project, (d) => addLink(d, ids.A, ids.B)).project;
+    p = edit(p, (d) => moveDates(d, ids.A, D(12, 10))).project;
+    expect(span(p, ids.B)).toBe("12/15-12/17");
+    p = edit(p, (d) => moveDates(d, ids.A, D(12, 1))).project;
+    expect(span(p, ids.B)).toBe("12/15-12/17");
+  });
+
+  it("a dependent dragged too early snaps back", () => {
+    const { project, ids } = chain();
+    let p = edit(project, (d) => addLink(d, ids.A, ids.B)).project;
+    p = edit(p, (d) => moveDates(d, ids.B, D(12, 2))).project;
+    expect(span(p, ids.B)).toBe("12/6-12/8");
+  });
+
+  it("resizing a predecessor pushes", () => {
+    const { project, ids } = chain();
+    let p = edit(project, (d) => addLink(d, ids.A, ids.B)).project;
+    p = edit(p, (d) => resize(d, ids.A, D(12, 1), 8)).project;
+    expect(span(p, ids.B)).toBe("12/9-12/11");
+  });
+
+  it("summary as successor shifts its subtasks together", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 5);
+      task(d, ids, "P", D(12, 1), 1);
+      task(d, ids, "X", D(11, 29), 2, "P");
+      task(d, ids, "Y", D(12, 1), 2, "P");
+    });
+    const p = edit(project, (d) => addLink(d, ids.A, ids.P)).project;
+    expect(span(p, ids.X)).toBe("12/6-12/7");
+    expect(span(p, ids.Y)).toBe("12/8-12/9");
+  });
+
+  it("SS and FF with lag", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 5);
+      task(d, ids, "B", D(11, 20), 2);
+      task(d, ids, "C", D(11, 20), 2);
+    });
+    const p = edit(project, (d) => {
+      addLink(d, ids.A, ids.B, SS, 2); // B.start >= 12/3
+      addLink(d, ids.A, ids.C, FF); // C.end >= 12/6 -> C 12/4-12/5
+    }).project;
+    expect(span(p, ids.B)).toBe("12/3-12/4");
+    expect(span(p, ids.C)).toBe("12/4-12/5");
+  });
+
+  it("refuses loops, including through parent/subtask", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 2);
+      task(d, ids, "B", D(12, 1), 2);
+      task(d, ids, "P", D(12, 1), 1);
+      task(d, ids, "K", D(12, 1), 2, "P");
+      addLink(d, ids.A, ids.B);
+      addLink(d, ids.K, ids.A); // K (in P) -> A -> B
+    });
+    edit(project, (d) => {
+      expect(addLink(d, ids.B, ids.A).error).toMatch(/loop/);
+      expect(addLink(d, ids.B, ids.P).error).toMatch(/loop/); // P contains K which feeds A
+      expect(addLink(d, ids.P, ids.K).error).toMatch(/parent/);
+    });
+  });
+
+  it("an existing loop in old data stops instead of running forever", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "N", D(12, 1), 1);
+      task(d, ids, "T3", D(12, 1), 2, "N");
+      task(d, ids, "A2", D(12, 1), 2);
+    });
+    const r = edit(project, (d) => {
+      d.putLink({ id: "l1", source: ids.T3, target: ids.A2, type: 0, lag: 0 });
+      d.putLink({ id: "l2", source: ids.A2, target: ids.N, type: 0, lag: 0 });
+      expect(enforce(d, Object.keys(d.tasks)).loopAt).toBeDefined();
+    });
+    // nothing in the loop was moved
+    expect(span(r.project, ids.T3)).toBe("12/1-12/2");
+    expect(span(r.project, ids.A2)).toBe("12/1-12/2");
+  });
+
+  it("FF/SF types computed from FF constant", () => expect(FF).toBe(2));
+});
+
+describe("quick entry", () => {
+  it("applies name and dates", () => {
+    const { project, ids } = build((d, ids) => task(d, ids, "T", D(12, 1), 5));
+    const p = edit(project, (d) => applyEntry(d, ids.T, parseEntry("Design [12/3; 4]", D(11, 27)))).project;
+    expect(p.tasks[ids.T].text).toBe("Design");
+    expect(span(p, ids.T)).toBe("12/3-12/6");
+  });
+});

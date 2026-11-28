@@ -1,6 +1,6 @@
 # GanttDammit
 
-Gantt chart app in the browser: **React/TypeScript** + **dhtmlx-gantt** (MIT Community Edition). Projects are saved in the browser.
+Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**. The tasklist, timeline, scheduling rules and interactions are all our own code. Projects are saved in the browser.
 
 > **Browser-first (since 2026-11-27).** Development and testing happen in the browser. The Tauri desktop shell (`src-tauri/`, SQLite storage) is kept in the repo but is dormant: it isn't developed or tested.
 
@@ -29,7 +29,10 @@ Gantt chart app in the browser: **React/TypeScript** + **dhtmlx-gantt** (MIT Com
 - **Double-click** a task (row or bar) to edit it the same way. Unnamed tasks open blank.
 - **Super-tasks and subtasks.** **Tab** makes the selected task a subtask of the task above it, and **Shift+Tab** moves it out one level. Both also work while you're typing a name, so you can build an outline from the keyboard. The row menu, the **⇤ Outdent / Indent ⇥** toolbar buttons, and dragging rows in the tasklist do the same.
 - A task with subtasks becomes a summary: its bar (green) spans its subtasks automatically. When its last subtask leaves, it goes back to a normal task with its own dates. No dependency link is kept between a task and its own parent.
+- **Dependencies are enforced.** A dependent task can never start before its gating task ends (or the equivalent for start-to-start, finish-to-finish and start-to-finish links, including lag). Linking, moving, resizing or re-dating a task pushes everything downstream later, cascading through the chain. Tasks are only pushed later, never pulled earlier. Dragging a dependent task too early snaps it back. Links that would form a loop, or connect a task to its own parent or subtask, are refused.
 - Finish-to-start dependencies are drawn as a ┐: out of the end of a bar, then down onto the next bar, just inside its left edge.
+- **On the timeline:** drag a bar to move it, or drag its left or right edge to change its dates. Hover a bar to show a small circle at each end, and drag from a circle onto another bar to link them. End → start is finish-to-start, and the other combinations give the other three link types. Double-click a link to delete it. The red line marks today, and weekends are shaded in the Day scale.
+- **In the tasklist:** drag a row up or down to reorder it. ▸/▾ collapses or expands a summary.
 - The tasklist shows task names only. Dates and durations are on the timeline.
 - The Day/Week/Month buttons pick the timeline scale. The slider under them sets the zoom within that scale.
 
@@ -42,7 +45,7 @@ Prerequisite: Node.js LTS.
 ```sh
 npm install
 npm run dev     # then open http://localhost:1420. It reloads by itself as code changes.
-npm test        # parser unit tests
+npm test        # unit tests: date parser + project model (tree ops, dependency rules)
 ```
 
 Projects are stored in the browser's local storage for `localhost:1420`. Clearing site data for it deletes them, so use **Export…** to keep a `.gantt.json` backup. **Import…** loads one back as a new project.
@@ -56,25 +59,26 @@ Needs Rust via rustup, plus `npm run tauri dev` / `npm run tauri build`. It stor
 
 ```
 src/
-  App.tsx                 toolbar: project picker, rename, new/delete, import/export, zoom
-  gantt/GanttChart.tsx    owns the dhtmlx instance; DataProcessor → ProjectStore
-  gantt/quickEntry.ts     "+" without a dialog, inline name/date field, double-click to edit
-  gantt/hierarchy.ts      indent/outdent (Tab/Shift+Tab), summary tasks
-  gantt/rowActions.ts     the ⋯ row menu (add below, outdent, indent, owner)
-  gantt/elbowLinks.ts     ┐-shaped finish-to-start links (SVG overlay)
-  gantt/timelineZoom.ts   Day/Week/Month scales + slider column width
-  entry/parseEntry.ts     the [start, end|days] parser
-  gantt/mapping.ts        gantt objects <-> DB rows
-  data/ProjectStore.ts    the persistence interface the UI talks to
-  data/sqliteStore.ts     desktop implementation (tauri-plugin-sql)
-  data/localStorageStore.ts  browser fallback, same semantics
+  App.tsx                    toolbar: project picker, rename, new/delete, import/export, zoom
+  model/                     pure TypeScript, no UI: the rules live here and are unit-tested
+    project.ts               Task/Link types, tree queries, summary spans, copy-on-write Draft + diff
+    ops.ts                   every edit: create/delete/indent/outdent/move, quick entry, links, drag/resize
+    schedule.ts              dependency enforcement (FS/SS/FF/SF + lag), loop detection
+    persist.ts               model <-> storage rows; writes a Draft's diff to the store
+  chart/                     our own Gantt UI (React)
+    Chart.tsx                tasklist + timeline: rows, bars, ┐ links, ⋯ menu, inline entry, drags
+    useProject.ts            project state; act(fn) applies an edit and saves the diff in order
+    scale.ts                 Day/Week/Month scales, zoom slider maths, date range
+    icons.tsx, chart.css
+  entry/parseEntry.ts        the [start, end|days] parser
+  data/ProjectStore.ts       the persistence interface
+  data/localStorageStore.ts  browser storage (what's used now)
+  data/sqliteStore.ts        desktop storage (dormant Tauri build)
   data/bundle.ts, files.ts   .gantt.json export/import (re-keys ids on import)
-src-tauri/
-  migrations/0001_init.sql   schema: projects, tasks, task_links
-  migrations/0002_task_owner.sql  tasks.owner
-  src/lib.rs                 plugin + migration registration
-  capabilities/default.json  what the webview may call (sql, dialog, fs read/write)
+src-tauri/                   dormant desktop shell; migrations/ hold the SQL schema
 ```
+
+Every change goes through `act(fn)` in `useProject`. The function edits a `Draft`, and the resulting diff is saved. That's also the one place undo/redo will hook in.
 
 ## Data model
 
@@ -82,11 +86,6 @@ src-tauri/
 - Every id is a client-generated **UUID**, and every row has `created_at`/`updated_at` (ISO-8601 UTC).
 - Migrations are append-only. Never edit a shipped one; add `0002_*.sql` and register it in `lib.rs`.
 
-## Edition limits (dhtmlx-gantt Community/MIT)
-
-Included: dependencies (all 4 types + lag), drag/resize, tree/summary tasks, milestones, zoom, PDF/PNG export.
-**Not included (PRO only):** auto-scheduling, critical path, undo/redo, today marker, working-time calendars, resources, baselines. These APIs are silent no-ops in this build. To get them, either buy PRO or implement them yourself (critical path over `task_links` is a reasonable DIY project).
-
 ## Roadmap
 
-Multi-user, when the time comes: add a `SupabaseStore` implementing `ProjectStore`, port `0001_init.sql` to Postgres (`TEXT` ids → `uuid`), and add `project_members` + RLS policies. Use `updated_at` for last-write-wins, and wrap remote changes in `gantt.silent(...)` so they aren't echoed back.
+Multi-user, when the time comes: add a `SupabaseStore` implementing `ProjectStore`, port `0001_init.sql` to Postgres (`TEXT` ids → `uuid`), and add `project_members` + RLS policies. Use `updated_at` for last-write-wins, and apply remote changes directly to the project state (not through `act`), so they aren't saved straight back.

@@ -1,0 +1,204 @@
+/**
+ * In-memory project model. Pure TypeScript: no UI, no library.
+ *
+ * Dates are local midnights; a task covers [start, start + duration days).
+ * A task with subtasks is a *summary*: its displayed span is computed from its
+ * subtasks, while its own start/duration are kept (and come back if it stops
+ * being a summary).
+ */
+
+export type Id = string;
+
+/** 0 finish-to-start, 1 start-to-start, 2 finish-to-finish, 3 start-to-finish */
+export type LinkType = 0 | 1 | 2 | 3;
+export const FS: LinkType = 0;
+export const SS: LinkType = 1;
+export const FF: LinkType = 2;
+export const SF: LinkType = 3;
+
+export interface Task {
+  id: Id;
+  parentId: Id | null;
+  text: string;
+  start: Date;
+  duration: number; // days, >= 1
+  progress: number;
+  sortOrder: number;
+  isOpen: boolean;
+  owner: string | null;
+}
+
+export interface Link {
+  id: Id;
+  source: Id;
+  target: Id;
+  type: LinkType;
+  lag: number; // days
+}
+
+export interface Project {
+  tasks: Readonly<Record<Id, Task>>;
+  links: Readonly<Record<Id, Link>>;
+}
+
+export const emptyProject = (): Project => ({ tasks: {}, links: {} });
+
+// ---- dates -------------------------------------------------------------------
+
+export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+/** Whole days from a to b (DST-safe). */
+export const daysBetween = (a: Date, b: Date) =>
+  Math.round((startOfDay(b).getTime() - startOfDay(a).getTime()) / 86_400_000);
+export const endOf = (t: { start: Date; duration: number }) => addDays(t.start, t.duration);
+
+// ---- tree queries --------------------------------------------------------------
+
+export function childrenOf(p: Project, parentId: Id | null): Task[] {
+  return Object.values(p.tasks)
+    .filter((t) => t.parentId === parentId)
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
+}
+
+export const hasChildren = (p: Project, id: Id) => Object.values(p.tasks).some((t) => t.parentId === id);
+
+export function ancestorsOf(p: Project, id: Id): Id[] {
+  const out: Id[] = [];
+  let cur = p.tasks[id]?.parentId ?? null;
+  while (cur) {
+    out.push(cur);
+    cur = p.tasks[cur]?.parentId ?? null;
+  }
+  return out;
+}
+
+export function descendantsOf(p: Project, id: Id): Id[] {
+  const out: Id[] = [];
+  const walk = (pid: Id) => {
+    for (const c of childrenOf(p, pid)) {
+      out.push(c.id);
+      walk(c.id);
+    }
+  };
+  walk(id);
+  return out;
+}
+
+export const isAncestor = (p: Project, ancestor: Id, id: Id) => ancestorsOf(p, id).includes(ancestor);
+
+/** Displayed span: own dates for a plain task, min..max of subtasks for a summary. */
+export function spanOf(p: Project, id: Id): { start: Date; end: Date } {
+  const t = p.tasks[id];
+  const kids = childrenOf(p, id);
+  if (!kids.length) return { start: t.start, end: endOf(t) };
+  let start: Date | null = null;
+  let end: Date | null = null;
+  for (const k of kids) {
+    const s = spanOf(p, k.id);
+    if (!start || s.start < start) start = s.start;
+    if (!end || s.end > end) end = s.end;
+  }
+  return { start: start!, end: end! };
+}
+
+export interface Row {
+  task: Task;
+  level: number;
+  isSummary: boolean;
+}
+
+/** Rows as shown in the tasklist: depth-first, skipping children of collapsed summaries. */
+export function visibleRows(p: Project): Row[] {
+  const rows: Row[] = [];
+  const walk = (parentId: Id | null, level: number) => {
+    for (const t of childrenOf(p, parentId)) {
+      const isSummary = hasChildren(p, t.id);
+      rows.push({ task: t, level, isSummary });
+      if (isSummary && t.isOpen) walk(t.id, level + 1);
+    }
+  };
+  walk(null, 0);
+  return rows;
+}
+
+export const incomingLinks = (p: Project, id: Id) => Object.values(p.links).filter((l) => l.target === id);
+export const outgoingLinks = (p: Project, id: Id) => Object.values(p.links).filter((l) => l.source === id);
+
+// ---- editing: copy-on-write draft that records what changed ---------------------
+
+export interface Diff {
+  tasks: Set<Id>; // added or changed
+  deletedTasks: Set<Id>;
+  links: Set<Id>;
+  deletedLinks: Set<Id>;
+}
+
+export class Draft {
+  tasks: Record<Id, Task>;
+  links: Record<Id, Link>;
+  readonly diff: Diff = { tasks: new Set(), deletedTasks: new Set(), links: new Set(), deletedLinks: new Set() };
+
+  constructor(base: Project) {
+    this.tasks = { ...base.tasks };
+    this.links = { ...base.links };
+  }
+
+  get project(): Project {
+    return { tasks: this.tasks, links: this.links };
+  }
+
+  task(id: Id): Task {
+    const t = this.tasks[id];
+    if (!t) throw new Error(`No task ${id}`);
+    return t;
+  }
+
+  putTask(t: Task) {
+    this.tasks[t.id] = t;
+    this.diff.tasks.add(t.id);
+    this.diff.deletedTasks.delete(t.id);
+  }
+
+  updateTask(id: Id, patch: Partial<Task>) {
+    const cur = this.task(id);
+    const next = { ...cur, ...patch };
+    const changed = (Object.keys(patch) as (keyof Task)[]).some((k) => {
+      const a = cur[k];
+      const b = next[k];
+      return a instanceof Date && b instanceof Date ? a.getTime() !== b.getTime() : a !== b;
+    });
+    if (changed) this.putTask(next);
+  }
+
+  removeTask(id: Id) {
+    delete this.tasks[id];
+    this.diff.tasks.delete(id);
+    this.diff.deletedTasks.add(id);
+  }
+
+  putLink(l: Link) {
+    this.links[l.id] = l;
+    this.diff.links.add(l.id);
+    this.diff.deletedLinks.delete(l.id);
+  }
+
+  removeLink(id: Id) {
+    delete this.links[id];
+    this.diff.links.delete(id);
+    this.diff.deletedLinks.add(id);
+  }
+
+  /** Renumber a branch 0..n in the given order, touching only tasks whose order changed. */
+  setOrder(ids: Id[]) {
+    ids.forEach((id, i) => this.updateTask(id, { sortOrder: i }));
+  }
+}
+
+export function edit(base: Project, fn: (d: Draft) => void): { project: Project; diff: Diff } {
+  const d = new Draft(base);
+  fn(d);
+  return { project: d.project, diff: d.diff };
+}
+
+export const isEmptyDiff = (d: Diff) =>
+  !d.tasks.size && !d.deletedTasks.size && !d.links.size && !d.deletedLinks.size;

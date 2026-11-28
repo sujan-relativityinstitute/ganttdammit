@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { openStore, type Project, type ProjectStore } from "./data";
 import { openBundleFromFile, saveBundleToFile } from "./data/files";
-import { GanttChart, type HierarchyApi, type ZoomLevel } from "./gantt/GanttChart";
-import { columnWidth } from "./gantt/timelineZoom";
+import { Chart, type ChartApi, type ZoomLevel } from "./chart/Chart";
+import { columnWidth } from "./chart/scale";
 import { confirmDialog } from "./confirm";
 import "./App.css";
 
@@ -13,7 +13,7 @@ export default function App() {
   const [zoom, setZoom] = useState<ZoomLevel>("day");
   const [zoomValue, setZoomValue] = useState(50); // timeline column width, 0..100 within the level
   const [error, setError] = useState<string | null>(null);
-  const [hierarchy, setHierarchy] = useState<HierarchyApi | null>(null);
+  const [hierarchy, setHierarchy] = useState<ChartApi | null>(null);
 
   const report = useCallback((e: unknown) => {
     console.error(e);
@@ -162,7 +162,8 @@ export default function App() {
 
       <main className="chart">
         {store && currentId ? (
-          <GanttChart
+          <Chart
+            key={currentId}
             store={store}
             projectId={currentId}
             zoomLevel={zoom}

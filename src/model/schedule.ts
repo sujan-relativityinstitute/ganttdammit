@@ -1,0 +1,173 @@
+import {
+  addDays,
+  ancestorsOf,
+  descendantsOf,
+  Draft,
+  FF,
+  FS,
+  hasChildren,
+  incomingLinks,
+  isAncestor,
+  outgoingLinks,
+  spanOf,
+  SS,
+  type Id,
+  type Link,
+  type Project,
+} from "./project";
+
+/**
+ * Dependency rules. A dependent task may never start (or finish) earlier than
+ * its gating task allows:
+ *
+ *   FS  successor.start >= predecessor.end   + lag
+ *   SS  successor.start >= predecessor.start + lag
+ *   FF  successor.end   >= predecessor.end   + lag
+ *   SF  successor.end   >= predecessor.start + lag
+ *
+ * Tasks are only ever pushed later, never pulled earlier. Summaries move by
+ * shifting all their subtasks.
+ */
+
+/** Earliest start `id` may have given its incoming links, or null if unconstrained. */
+export function earliestStart(p: Project, id: Id): Date | null {
+  const own = spanOf(p, id);
+  const length = Math.round((own.end.getTime() - own.start.getTime()) / 86_400_000);
+  let best: Date | null = null;
+  for (const l of incomingLinks(p, id)) {
+    if (!p.tasks[l.source]) continue;
+    const pred = spanOf(p, l.source);
+    let start: Date;
+    if (l.type === FS) start = addDays(pred.end, l.lag);
+    else if (l.type === SS) start = addDays(pred.start, l.lag);
+    else start = addDays(addDays(l.type === FF ? pred.end : pred.start, l.lag), -length);
+    if (!best || start > best) best = start;
+  }
+  return best;
+}
+
+/** Move a task so its span starts at `start`. Returns every task whose dates changed. */
+function shiftTo(d: Draft, id: Id, start: Date): Id[] {
+  const p = d.project;
+  const delta = Math.round((start.getTime() - spanOf(p, id).start.getTime()) / 86_400_000);
+  if (!delta) return [];
+  if (!hasChildren(p, id)) {
+    d.updateTask(id, { start: addDays(d.task(id).start, delta) });
+    return [id];
+  }
+  const moved: Id[] = [];
+  for (const c of descendantsOf(p, id)) {
+    if (hasChildren(p, c)) continue;
+    d.updateTask(c, { start: addDays(d.task(c).start, delta) });
+    moved.push(c);
+  }
+  return moved;
+}
+
+export interface EnforceResult {
+  /** Set if a dependency loop stopped the pass (names a task in it). */
+  loopAt?: Id;
+}
+
+/**
+ * Push everything downstream of `seeds` (and clamp the seeds themselves to
+ * their predecessors) until every link is satisfied.
+ */
+export function enforce(d: Draft, seeds: Iterable<Id>): EnforceResult {
+  // Tasks caught in a dependency loop (only possible in old/imported data:
+  // linkProblem refuses new loops) are left alone instead of being pushed
+  // round and round.
+  const looped = tasksInLoops(d.project);
+  let loopAt: Id | undefined = looped.values().next().value;
+  const queue: Id[] = [];
+  const visit = (id: Id) => queue.push(id, ...ancestorsOf(d.project, id));
+  const moves = new Map<Id, number>();
+  const limit = Math.max(10, Object.keys(d.tasks).length);
+
+  const clamp = (id: Id): boolean => {
+    if (!d.tasks[id] || looped.has(id)) return true;
+    const req = earliestStart(d.project, id);
+    if (!req || req <= spanOf(d.project, id).start) return true;
+    const n = (moves.get(id) ?? 0) + 1;
+    moves.set(id, n);
+    if (n > limit) return false; // backstop: shouldn't happen once loops are excluded
+    shiftTo(d, id, req).forEach(visit);
+    visit(id);
+    return true;
+  };
+
+  for (const id of seeds) {
+    if (!d.tasks[id]) continue;
+    if (!clamp(id)) return { loopAt: id };
+    visit(id);
+  }
+  while (queue.length) {
+    const id = queue.shift()!;
+    if (!d.tasks[id]) continue;
+    for (const l of outgoingLinks(d.project, id)) {
+      if (!clamp(l.target)) return { loopAt: l.target };
+    }
+  }
+  return loopAt ? { loopAt } : {};
+}
+
+/** Tasks whose change can ripple back to themselves (dependency loops). */
+export function tasksInLoops(p: Project): Set<Id> {
+  const out = new Set<Id>();
+  // Only tasks with links can be in a loop; skip the rest cheaply.
+  const linked = new Set<Id>();
+  for (const l of Object.values(p.links)) linked.add(l.source).add(l.target);
+  for (const id of Object.keys(p.tasks)) {
+    if (!linked.has(id) && !descendantsOf(p, id).some((c) => linked.has(c))) continue;
+    if (influenced(p, id).some((n) => n !== id && reaches(p, n, id))) out.add(id);
+  }
+  // Moving a summary moves its subtasks, so a summary containing a looped
+  // task must be left alone too.
+  for (const id of [...out]) for (const a of ancestorsOf(p, id)) out.add(a);
+  return out;
+}
+
+/** Every task in the project, for a whole-project pass (e.g. after loading). */
+export const allIds = (p: Project) => Object.keys(p.tasks);
+
+// ---- link validation -------------------------------------------------------------
+
+/**
+ * Tasks whose dates can change when `id` moves: its link targets (and every
+ * subtask of a summary target), plus its own summaries.
+ */
+function influenced(p: Project, id: Id): Id[] {
+  const out: Id[] = [...ancestorsOf(p, id)];
+  for (const l of outgoingLinks(p, id)) {
+    out.push(l.target);
+    if (p.tasks[l.target]) out.push(...descendantsOf(p, l.target));
+  }
+  return out;
+}
+
+function reaches(p: Project, from: Id, to: Id): boolean {
+  const seen = new Set<Id>();
+  const stack = [from];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (id === to) return true;
+    if (seen.has(id) || !p.tasks[id]) continue;
+    seen.add(id);
+    stack.push(...influenced(p, id));
+  }
+  return false;
+}
+
+/** Why a link can't be added, or null if it can. */
+export function linkProblem(p: Project, link: Pick<Link, "source" | "target" | "type">): string | null {
+  const { source, target } = link;
+  if (!p.tasks[source] || !p.tasks[target]) return "Both tasks must exist.";
+  if (source === target) return "A task can't depend on itself.";
+  if (isAncestor(p, source, target) || isAncestor(p, target, source))
+    return "A task can't depend on its own parent or subtask.";
+  if (Object.values(p.links).some((l) => l.source === source && l.target === target))
+    return "Those tasks are already linked.";
+  const moved = [target, ...descendantsOf(p, target)];
+  if (moved.some((t) => reaches(p, t, source))) return "That link would create a loop.";
+  return null;
+}

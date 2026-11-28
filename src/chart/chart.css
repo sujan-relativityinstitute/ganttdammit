@@ -1,0 +1,147 @@
+/* GanttDammit chart: tasklist (left) + timeline (right). Colours come from App.css tokens. */
+.gd-root { position: absolute; inset: 0; }
+.gd-root {
+  --bar: #4f7cf7;
+  --bar-text: #fff;
+  --summary: #23b46d;
+  --link: #8a96a3;
+  --grid: #eef1f4;
+  --weekend: #f8f9fb;
+  --today: #e5534b;
+  --sel: #eaf1ff;
+}
+.gd-chart {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: var(--bg);
+  user-select: none;
+}
+.gd-canvas { display: grid; width: max-content; min-height: 100%; }
+.gd-loading { padding: 24px; color: var(--muted); }
+
+/* header */
+.gd-corner {
+  position: sticky; top: 0; left: 0; z-index: 4;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 4px 0 12px;
+  background: var(--bg); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+.gd-scale {
+  position: sticky; top: 0; z-index: 3;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+}
+.gd-scale-row { position: relative; height: 50%; }
+.gd-scale-row.top { border-bottom: 1px solid var(--grid); }
+.gd-scale-cell {
+  position: absolute; top: 0; bottom: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-left: 1px solid var(--grid);
+  font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden;
+}
+.gd-scale-row.top .gd-scale-cell { justify-content: flex-start; padding-left: 8px; }
+.gd-scale-cell.weekend { background: var(--weekend); }
+
+/* tasklist */
+.gd-tasklist {
+  position: sticky; left: 0; z-index: 2;
+  background: var(--bg); border-right: 1px solid var(--border);
+}
+.gd-row { position: relative; display: flex; align-items: center; border-bottom: 1px solid var(--grid); }
+.gd-row.selected { background: var(--sel); }
+.gd-row.summary .gd-text { font-weight: 600; }
+.gd-name {
+  flex: 1; min-width: 0; height: 100%;
+  display: flex; align-items: center; gap: 2px;
+  cursor: default;
+}
+.gd-caret, .gd-caret-spacer { flex: none; width: 18px; }
+.gd-caret {
+  height: 22px; padding: 0; border: 0; background: transparent;
+  color: var(--muted); cursor: pointer; font-size: 12px;
+}
+.gd-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gd-owner {
+  flex: none; margin-left: 8px; padding: 1px 6px;
+  font-size: 12px; color: var(--muted);
+  background: var(--toolbar-bg); border: 1px solid var(--border); border-radius: 10px;
+}
+.gd-entry {
+  flex: 1; min-width: 0; height: calc(var(--row-h) - 8px);
+  margin-right: 4px; padding: 0 6px;
+  font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--accent); border-radius: 4px; outline: none;
+  user-select: text;
+}
+.gd-entry::placeholder { color: #9aa4ad; }
+.gd-entry.owner::placeholder { font-style: italic; }
+.gd-entry.invalid { border-color: #cf222e; background: var(--error-bg); }
+.gd-drop-line { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); pointer-events: none; }
+
+/* row ⋯ menu: the toolbar is wider than its cell and positioned against the row */
+.gd-actions { flex: none; width: 36px; height: 100%; display: flex; align-items: center; justify-content: center; }
+.gd-dots { display: inline-flex; padding: 4px; border-radius: 4px; color: var(--muted); cursor: pointer; }
+.gd-menu {
+  position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+  height: calc(var(--row-h) - 8px);
+  display: none; align-items: center; gap: 2px; padding: 0 4px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  z-index: 5;
+}
+.gd-actions:hover .gd-menu, .gd-actions:focus-within .gd-menu { display: flex; }
+.gd-actions:hover .gd-dots { visibility: hidden; }
+.gd-menu button, .gd-head-add {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: calc(var(--row-h) - 14px); aspect-ratio: 1;
+  padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--fg); cursor: pointer;
+}
+.gd-menu button:hover, .gd-head-add:hover { background: var(--toolbar-bg); color: var(--accent); }
+.gd-head-add { height: 26px; color: var(--muted); }
+
+/* timeline */
+.gd-timeline { position: relative; overflow: hidden; }
+.gd-gridline { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--grid); pointer-events: none; }
+.gd-gridline.weekend { background: var(--weekend); }
+.gd-row-bg { position: absolute; left: 0; right: 0; border-bottom: 1px solid var(--grid); pointer-events: none; }
+.gd-row-bg.selected { background: color-mix(in srgb, var(--sel) 70%, transparent); }
+.gd-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--today); opacity: 0.6; pointer-events: none; z-index: 1; }
+
+.gd-bar {
+  position: absolute; z-index: 2;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bar); color: var(--bar-text);
+  border-radius: 4px; font-size: 13px; cursor: grab;
+}
+.gd-bar.summary { background: var(--summary); }
+.gd-bar.selected { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.gd-bar-text { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.gd-resize { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.gd-resize.l { left: 0; }
+.gd-resize.r { right: 0; }
+.gd-link-handle {
+  position: absolute; top: 50%; width: 10px; height: 10px; margin-top: -5px;
+  border: 2px solid var(--link); border-radius: 50%; background: var(--bg);
+  cursor: crosshair; opacity: 0; transition: opacity 0.1s;
+}
+.gd-link-handle.start { left: -15px; }
+.gd-link-handle.end { right: -15px; }
+.gd-bar:hover .gd-link-handle { opacity: 1; }
+
+/* under the bars, so link lines never cover a bar's resize or link handles */
+.gd-links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 1; }
+.gd-link { --c: var(--link); }
+.gd-link:hover { --c: var(--accent); }
+.gd-link-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
+.gd-link-line { fill: none; stroke: var(--c); stroke-width: 2; }
+.gd-link-head { fill: var(--c); pointer-events: all; cursor: pointer; }
+.gd-link-temp { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; }
+
+.gd-empty { position: absolute; top: 90px; left: 24px; color: var(--muted); pointer-events: none; }
+.gd-toasts { position: absolute; left: 0; right: 0; bottom: 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 10; }
+.gd-toast {
+  max-width: 560px; padding: 8px 12px; border-radius: 6px;
+  background: #1f2328; color: #fff; font-size: 13px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}

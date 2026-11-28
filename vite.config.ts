@@ -6,8 +6,6 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
-  // dhtmlx-gantt alone is ~1.3 MB; irrelevant for a desktop app loading from disk.
-  build: { chunkSizeWarningLimit: 2000 },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

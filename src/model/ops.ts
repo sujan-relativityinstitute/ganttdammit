@@ -115,6 +115,19 @@ export function moveTo(d: Draft, id: Id, parentId: Id | null, index: number): Op
   return relax(d, [id, ...(t.parentId ? [t.parentId] : []), ...(parentId ? [parentId] : []), ...freed]);
 }
 
+/**
+ * Swap `id` with its sibling above (dir -1) or below (+1), subtree and all.
+ * At the top/bottom of its group it stays put (Tab/Shift+Tab change level).
+ */
+export function moveStep(d: Draft, id: Id, dir: -1 | 1): OpResult {
+  const t = d.task(id);
+  const sibs = siblings(d, t.parentId);
+  const i = sibs.indexOf(id);
+  const j = i + dir;
+  if (j < 0 || j >= sibs.length) return {};
+  return moveTo(d, id, t.parentId, j);
+}
+
 /** Make `id` a subtask of the task above it (same level). */
 export function indent(d: Draft, id: Id): OpResult {
   const t = d.task(id);

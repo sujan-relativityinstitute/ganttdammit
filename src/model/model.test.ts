@@ -7,6 +7,7 @@ import {
   createTask,
   deleteTask,
   indent,
+  moveStep,
   moveDates,
   outdent,
   resize,
@@ -35,6 +36,26 @@ const task = (d: import("./project").Draft, ids: Record<string, string>, name: s
 };
 
 describe("tree operations", () => {
+  it("moveStep swaps with the sibling above/below, and stops at the ends of its group", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 1);
+      task(d, ids, "B", D(12, 1), 1);
+      task(d, ids, "a1", D(12, 1), 1, "B");
+      task(d, ids, "a2", D(12, 1), 1, "B");
+      task(d, ids, "C", D(12, 1), 1);
+    });
+    let p = edit(project, (d) => moveStep(d, ids.B, -1)).project;
+    expect(outline(p)).toEqual(["B", "  a1", "  a2", "A", "C"]);
+    p = edit(p, (d) => moveStep(d, ids.B, -1)).project; // already first: no change
+    expect(outline(p)).toEqual(["B", "  a1", "  a2", "A", "C"]);
+    p = edit(p, (d) => moveStep(d, ids.a1, 1)).project;
+    expect(outline(p)).toEqual(["B", "  a2", "  a1", "A", "C"]);
+    p = edit(p, (d) => moveStep(d, ids.a1, 1)).project; // last in its group: stays inside B
+    expect(outline(p)).toEqual(["B", "  a2", "  a1", "A", "C"]);
+    p = edit(p, (d) => moveStep(d, ids.B, 1)).project;
+    expect(outline(p)).toEqual(["A", "B", "  a2", "  a1", "C"]);
+  });
+
   it("createBelow adds at the same level, right below", () => {
     const { project, ids } = build((d, ids) => {
       task(d, ids, "A", D(12, 1), 2);

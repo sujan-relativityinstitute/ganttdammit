@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>GanttDammit</title>
+    <script>
+      // Set the theme before first paint (no white flash in dark mode): the
+      // saved choice, else the system setting. App.tsx keeps it in sync.
+      try {
+        var t = localStorage.getItem("gd.theme");
+        if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
   </head>
 
   <body>

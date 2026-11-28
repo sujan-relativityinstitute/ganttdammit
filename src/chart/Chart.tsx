@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectStore } from "../data";
-import { parseEntry } from "../entry/parseEntry";
+import { durationDays, parseDate, parseDuration, parseEntry, parseMonths } from "../entry/parseEntry";
 import { confirmDialog } from "../confirm";
 import {
   addDays,
@@ -29,6 +29,7 @@ import {
   entryProblem,
   indent,
   moveBefore,
+  moveStep,
   moveDates,
   outdent,
   resize,
@@ -39,6 +40,7 @@ import {
 import { useProject } from "./useProject";
 import { pxPerDay, scaleRows, timeRange, type ZoomLevel } from "./scale";
 import { Icon } from "./icons";
+import { DatePicker } from "./DatePicker";
 import "./chart.css";
 
 export type { ZoomLevel } from "./scale";
@@ -56,20 +58,59 @@ interface Props {
   projectId: string;
   zoomLevel: ZoomLevel;
   zoomValue: number;
+  /** Pinch (trackpad) or Ctrl+wheel on the timeline: zoom by this factor (>1 = in). */
+  onPinch?: (factor: number) => void;
   onError: (e: unknown) => void;
   onReady?: (api: ChartApi | null) => void;
   /** Called whenever Undo / Redo become (un)available, for the toolbar buttons. */
   onHistory?: (h: { canUndo: boolean; canRedo: boolean }) => void;
 }
 
-const ROW_H = 36;
-const BAR_H = 24;
+const ROW_H = 30;
+const BAR_H = 22;
 const HEADER_H = 50;
-const TASKLIST_W = 300;
+const NAME_W = 300; // default name column (with its ⋯ menu); optional columns add to the tasklist's width
+const MIN_COL_W = 48;
+const WIDTHS_KEY = "gd.colwidths";
+type ColWidths = Record<"name" | ColumnId, number>;
+function loadWidths(): ColWidths {
+  const base = { name: NAME_W, ...Object.fromEntries(COLUMNS.map((c) => [c.id, c.width])) } as ColWidths;
+  try {
+    const v = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? "{}");
+    for (const k of Object.keys(base) as (keyof ColWidths)[]) if (typeof v[k] === "number") base[k] = Math.max(MIN_COL_W, v[k]);
+  } catch {
+    /* defaults */
+  }
+  return base;
+}
 const DROP_INSET = 12; // where a ┐ link lands on the successor
 const ARROW = 7;
 
-type Editing = { id: Id; mode: "name" | "owner"; fresh: boolean; chainPrev: Id | null; caret: "start" | "all" | number };
+/** Optional tasklist columns, after the name. None are shown by default. */
+export type ColumnId = "start" | "duration" | "end" | "owner";
+const COLUMNS: { id: ColumnId; label: string; width: number }[] = [
+  { id: "start", label: "Start", width: 76 },
+  { id: "duration", label: "Duration", width: 64 },
+  { id: "end", label: "End", width: 76 },
+  { id: "owner", label: "Owner", width: 96 },
+];
+const COLUMNS_KEY = "gd.columns";
+function loadColumns(): ColumnId[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? "[]");
+    return Array.isArray(v) ? COLUMNS.map((c) => c.id).filter((id) => v.includes(id)) : [];
+  } catch {
+    return [];
+  }
+}
+const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Dec 1" this year, "Dec 1, 2027" otherwise. */
+const shortDate = (d: Date) =>
+  `${MONTH_ABBR[d.getMonth()]} ${d.getDate()}${d.getFullYear() === new Date().getFullYear() ? "" : `, ${d.getFullYear()}`}`;
+const fullDate = (d: Date) => `${MONTH_ABBR[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+
+type EditMode = "name" | ColumnId;
+type Editing = { id: Id; mode: EditMode; fresh: boolean; chainPrev: Id | null; caret: "start" | "all" | number };
 type BarDrag = { id: Id; mode: "move" | "resize-l" | "resize-r"; x0: number; delta: number; active: boolean };
 type LinkDrag = { source: Id; side: "start" | "end"; x0: number; y0: number; x: number; y: number };
 type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
@@ -79,7 +120,7 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady, onHistory }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError, onReady, onHistory }: Props) {
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -107,6 +148,61 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
   );
 
   const [selected, setSelected] = useState<Id | null>(null);
+  const [columns, setColumns] = useState<ColumnId[]>(loadColumns);
+  const [columnMenu, setColumnMenu] = useState(false);
+  const shownColumns = COLUMNS.filter((c) => columns.includes(c.id));
+  const [widths, setWidths] = useState<ColWidths>(loadWidths);
+  const nameW = widths.name;
+  const listW = nameW + shownColumns.reduce((n, c) => n + widths[c.id], 0);
+  // Drag a column heading's right edge to resize it; the width is remembered in this browser.
+  const onColResize = (ev: React.PointerEvent, col: keyof ColWidths) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const x0 = ev.clientX, w0 = widths[col];
+    const min = col === "name" ? 160 : MIN_COL_W;
+    let latest = widths;
+    const move = (e: PointerEvent) => {
+      latest = { ...latest, [col]: Math.max(min, Math.round(w0 + e.clientX - x0)) };
+      setWidths(latest);
+    };
+    const up = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.body.classList.remove("gd-col-resizing");
+      try {
+        localStorage.setItem(WIDTHS_KEY, JSON.stringify(latest));
+      } catch {
+        /* a per-viewer preference */
+      }
+    };
+    document.body.classList.add("gd-col-resizing");
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+  };
+  // Calendar popup for a date cell being edited.
+  const [picker, setPicker] = useState<{ anchor: DOMRect } | null>(null);
+  const listWRef = useRef(listW);
+  listWRef.current = listW;
+  const toggleColumn = (id: ColumnId) =>
+    setColumns((cur) => {
+      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      try {
+        localStorage.setItem(COLUMNS_KEY, JSON.stringify(next));
+      } catch {
+        /* a per-viewer preference: fine to lose */
+      }
+      return next;
+    });
+  // Close the column picker on a click anywhere else.
+  useEffect(() => {
+    if (!columnMenu) return;
+    const away = (ev: PointerEvent) => {
+      if (!(ev.target as HTMLElement).closest?.(".gd-colpick")) setColumnMenu(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [columnMenu]);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState<string | null>(null);
@@ -222,10 +318,17 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
 
   // ---- inline entry ------------------------------------------------------------------
   const startEdit = useCallback(
-    (id: Id, mode: "name" | "owner", opts: { fresh?: boolean; chainPrev?: Id | null } = {}) => {
-      const t = proj.current()?.tasks[id];
-      if (!t) return;
-      const value = mode === "owner" ? (t.owner ?? "") : t.text === DEFAULT_TASK_NAME ? "" : t.text;
+    (id: Id, mode: EditMode, opts: { fresh?: boolean; chainPrev?: Id | null } = {}) => {
+      const p = proj.current();
+      const t = p?.tasks[id];
+      if (!p || !t) return;
+      const span = spanOf(p, id);
+      const value =
+        mode === "owner" ? (t.owner ?? "")
+        : mode === "start" ? fullDate(span.start)
+        : mode === "end" ? fullDate(addDays(span.end, -1))
+        : mode === "duration" ? String(daysBetween(span.start, span.end))
+        : t.text === DEFAULT_TASK_NAME ? "" : t.text;
       setDraft(value);
       setInvalid(null);
       setSelected(id);
@@ -239,10 +342,44 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
     const input = inputRef.current;
     if (!editing || !input) return;
     input.focus();
-    if (editing.caret === "all") input.select();
+    if (editing.caret === "all") {
+      input.select();
+      input.scrollLeft = 0; // a narrow column shows the start ("Dec 1…"), not the end
+    }
     else if (editing.caret === "start") input.setSelectionRange(0, 0);
     else input.setSelectionRange(editing.caret, editing.caret);
   }, [focusTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** What's wrong with typing `text` into a date/duration cell, or null. */
+  const cellProblem = useCallback(
+    (mode: ColumnId, id: Id, text: string): string | null => {
+      const p = proj.current();
+      if (!p?.tasks[id] || !text.trim()) return null;
+      if (mode === "duration") {
+        return parseMonths(text) || (parseDuration(text) ?? 0) >= 1 ? null : `Can't read "${text.trim()}" as a length (5, 5d, 2w, 3m)`;
+      }
+      const date = parseDate(text);
+      if (!date) return `Can't read date "${text.trim()}"`;
+      if (mode === "end" && date < spanOf(p, id).start) return "End date is before the task's start date";
+      return null;
+    },
+    [proj],
+  );
+  const applyCell = useCallback(
+    (mode: ColumnId, id: Id, text: string) => {
+      if (!text.trim()) return;
+      run((d) => {
+        const t = d.task(id);
+        if (mode === "start") return moveDates(d, id, parseDate(text)!);
+        const days =
+          mode === "duration"
+            ? durationDays({ months: parseMonths(text) ?? undefined, duration: parseDuration(text) ?? undefined }, t.start)
+            : daysBetween(t.start, parseDate(text)!) + 1;
+        return resize(d, id, t.start, days ?? t.duration);
+      });
+    },
+    [run],
+  );
 
   /** Commit the open field. `viaEnter` validates strictly and continues a chain. */
   const commit = useCallback(
@@ -251,6 +388,18 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
       if (!e) return;
       if (e.mode === "owner") {
         act((d) => d.tasks[e.id] && setOwner(d, e.id, draft));
+        setEditing(null);
+        return;
+      }
+      if (e.mode !== "name") {
+        // A date / duration cell. Unreadable input: Enter flags it, leaving the field drops it.
+        const problem = cellProblem(e.mode, e.id, draft);
+        if (problem) {
+          if (viaEnter) setInvalid(problem);
+          else setEditing(null);
+          return;
+        }
+        applyCell(e.mode, e.id, draft);
         setEditing(null);
         return;
       }
@@ -290,11 +439,16 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
     if (e.fresh) act((d) => deleteTask(d, e.id), { merge: true });
   }, [editing, act]);
 
+  useEffect(() => {
+    if (!editing) setPicker(null);
+  }, [editing]);
+
   // Clicking anywhere outside the field commits it.
   useEffect(() => {
     if (!editing) return;
     const onDown = (ev: PointerEvent) => {
       if (inputRef.current && ev.target instanceof Node && inputRef.current.contains(ev.target)) return;
+      if ((ev.target as HTMLElement).closest?.(".gd-editor")) return; // the calendar and its button
       commit(false);
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -322,18 +476,44 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
     }
   };
 
-  // Tab / Shift+Tab on a selected row (not typing).
+  // Keyboard, when not typing:
+  //   ↑ / ↓        move the selection to the row above / below
+  //   ⌥↑ / ⌥↓      move the selected task itself among its siblings
+  //   Tab / ⇧Tab   change the selected task's level
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key !== "Tab" || editing || !selected || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (editing || ev.metaKey || ev.ctrlKey) return;
+      if (ev.key !== "Tab" && ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
       const t = ev.target as HTMLElement | null;
-      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-      ev.preventDefault();
-      run((d) => (ev.shiftKey ? outdent(d, selected) : indent(d, selected)));
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      const up = ev.key === "ArrowUp";
+      const reveal = (id: Id) =>
+        requestAnimationFrame(() => document.querySelector(`[data-row-id="${id}"]`)?.scrollIntoView({ block: "nearest" }));
+      if (ev.key === "Tab") {
+        if (!selected || ev.altKey) return;
+        ev.preventDefault();
+        run((d) => (ev.shiftKey ? outdent(d, selected) : indent(d, selected)));
+      } else if (ev.altKey) {
+        if (!selected) return;
+        ev.preventDefault();
+        run((d) => moveStep(d, selected, up ? -1 : 1));
+        reveal(selected);
+      } else {
+        const p = proj.current();
+        if (!p) return;
+        const ids = visibleRows(p).map((r) => r.task.id);
+        if (!ids.length) return;
+        ev.preventDefault();
+        const i = selected ? ids.indexOf(selected) : -1;
+        // Nothing selected (or hidden in a collapsed summary): ↓ starts at the top, ↑ at the bottom.
+        const next = i < 0 ? ids[up ? ids.length - 1 : 0] : ids[Math.max(0, Math.min(ids.length - 1, i + (up ? -1 : 1)))];
+        setSelected(next);
+        reveal(next);
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [editing, selected, run]);
+  }, [editing, selected, run, proj]);
 
   // ---- tasklist actions -------------------------------------------------------------
   const addAtEnd = () => {
@@ -491,16 +671,126 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
     el.scrollLeft = Math.max(0, xOf(addDays(first, -2)));
   }, [project, projectId, xOf]);
 
+  // The date kept in place on zoom: under the pointer for a pinch, else mid-view.
+  const zoomAnchor = useRef<number | null>(null); // px from the timeline's visible left edge
   const lastZoom = useRef({ ppd, start: range.start });
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const prev = lastZoom.current;
     lastZoom.current = { ppd, start: range.start };
     if (!el || (prev.ppd === ppd && prev.start.getTime() === range.start.getTime())) return;
-    const viewW = el.clientWidth - TASKLIST_W;
-    const centreDays = (el.scrollLeft + viewW / 2) / prev.ppd + daysBetween(range.start, prev.start);
-    el.scrollLeft = Math.max(0, centreDays * ppd - viewW / 2);
+    const at = zoomAnchor.current ?? (el.clientWidth - listWRef.current) / 2;
+    zoomAnchor.current = null;
+    const days = (el.scrollLeft + at) / prev.ppd + daysBetween(range.start, prev.start);
+    el.scrollLeft = Math.max(0, days * ppd - at);
   }, [ppd, range.start]);
+
+  // Pinch to zoom. Chrome/Edge/Firefox report a trackpad pinch as a wheel
+  // event with ctrlKey; Safari sends gesture events with a running scale.
+  const pinchRef = useRef(onPinch);
+  pinchRef.current = onPinch;
+  const hasProject = !!project;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const anchorAt = (clientX: number) => {
+      zoomAnchor.current = Math.max(0, clientX - el.getBoundingClientRect().left - listWRef.current);
+    };
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault(); // not the browser's page zoom
+      anchorAt(e.clientX);
+      pinchRef.current?.(Math.exp(-e.deltaY * 0.01));
+    };
+    let lastScale = 1;
+    const gStart = (e: Event) => {
+      e.preventDefault();
+      lastScale = 1;
+    };
+    const gChange = (e: Event) => {
+      e.preventDefault();
+      const g = e as Event & { scale: number; clientX: number };
+      anchorAt(g.clientX);
+      pinchRef.current?.(g.scale / lastScale);
+      lastScale = g.scale;
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("gesturestart", gStart);
+    el.addEventListener("gesturechange", gChange);
+    return () => {
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("gesturestart", gStart);
+      el.removeEventListener("gesturechange", gChange);
+    };
+  }, [hasProject]);
+
+  /** The inline field for whatever is being edited (name, owner or a column cell). */
+  const PLACEHOLDER: Record<EditMode, string> = { name: "Task name...", owner: "Owner...", start: "Start", duration: "Days", end: "End" };
+  const HINT: Record<EditMode, string> = {
+    name: "Add dates with [start, end] or [start, days], e.g. [11/20, 5]",
+    owner: "Who owns this task? Enter saves; leave empty to clear.",
+    start: "Start date, e.g. 12/1 or Dec 1. Moves the task.",
+    duration: "Length: 5 or 5d (days), 2w (weeks), 3m (months)",
+    end: "Last day, e.g. 12/5 or Dec 5",
+  };
+  const pickDate = (date: Date) => {
+    const e = editing;
+    setPicker(null);
+    if (!e || (e.mode !== "start" && e.mode !== "end")) return;
+    const text = fullDate(date);
+    const problem = cellProblem(e.mode, e.id, text);
+    if (problem) {
+      setDraft(text);
+      setInvalid(problem);
+      setFocusTick((n) => n + 1);
+      return;
+    }
+    applyCell(e.mode, e.id, text);
+    setEditing(null);
+  };
+  const openPicker = (btn: HTMLElement) => setPicker({ anchor: btn.getBoundingClientRect() });
+  const calendarButton = (onOpen: (btn: HTMLElement) => void) => (
+    <button
+      type="button"
+      className="gd-cal-btn"
+      title="Choose from a calendar"
+      aria-label="Choose from a calendar"
+      onPointerDown={(ev) => ev.stopPropagation()}
+      onMouseDown={(ev) => ev.preventDefault()}
+      onClick={(ev) => onOpen(ev.currentTarget)}
+    >
+      <Icon name="calendar" />
+    </button>
+  );
+  const entryField = () => {
+    if (!editing) return null;
+    const input = entryInput();
+    if (editing.mode !== "start" && editing.mode !== "end") return input;
+    return (
+      <span className="gd-editor gd-datefield">
+        {input}
+        {calendarButton((btn) => (picker ? setPicker(null) : openPicker(btn)))}
+      </span>
+    );
+  };
+  const entryInput = () =>
+    editing && (
+      <input
+        ref={inputRef}
+        className={`gd-entry ${editing.mode}${invalid ? " invalid" : ""}`}
+        value={draft}
+        placeholder={PLACEHOLDER[editing.mode]}
+        title={invalid ?? HINT[editing.mode]}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(ev) => {
+          setDraft(ev.target.value);
+          setInvalid(null);
+        }}
+        onKeyDown={onEntryKey}
+        onPointerDown={(ev) => ev.stopPropagation()}
+      />
+    );
 
   if (!project) return <p className="gd-loading">Loading…</p>;
 
@@ -513,14 +803,46 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
     <div className="gd-chart" ref={scrollRef}>
       <div
         className="gd-canvas"
-        style={{ gridTemplateColumns: `${TASKLIST_W}px ${timelineW}px`, gridTemplateRows: `${HEADER_H}px auto` }}
+        style={{ gridTemplateColumns: `${listW}px ${timelineW}px`, gridTemplateRows: `${HEADER_H}px auto` }}
       >
         {/* header: tasklist */}
         <div className="gd-corner">
-          <span>Task</span>
-          <button type="button" className="gd-head-add" title="New task" aria-label="New task" onClick={addAtEnd}>
-            <Icon name="add" />
-          </button>
+          <div className="gd-corner-name" style={{ width: nameW }}>
+            <span className="gd-colresize" title="Drag to resize" onPointerDown={(ev) => onColResize(ev, "name")} />
+            <span className="gd-corner-title">Tasks</span>
+            <button type="button" className="gd-head-add new" title="New task" aria-label="New task" onClick={addAtEnd}>
+              <Icon name="add" />
+            </button>
+            <span className="gd-corner-gap" />
+            <span className="gd-colpick">
+              <button
+                type="button"
+                className="gd-head-add"
+                title="Show columns"
+                aria-label="Show columns"
+                aria-expanded={columnMenu}
+                onClick={() => setColumnMenu((v) => !v)}
+              >
+                <Icon name="columns" />
+              </button>
+              {columnMenu && (
+                <div className="gd-colmenu" role="menu" aria-label="Columns">
+                  {COLUMNS.map((c) => (
+                    <label key={c.id} role="menuitemcheckbox" aria-checked={columns.includes(c.id)}>
+                      <input type="checkbox" checked={columns.includes(c.id)} onChange={() => toggleColumn(c.id)} />
+                      {c.label}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </span>
+          </div>
+          {shownColumns.map((c) => (
+            <div key={c.id} className={`gd-colhead ${c.id}`} style={{ width: widths[c.id] }}>
+              {c.label}
+              <span className="gd-colresize" title="Drag to resize" onPointerDown={(ev) => onColResize(ev, c.id)} />
+            </div>
+          ))}
         </div>
 
         {/* header: timeline scale */}
@@ -570,31 +892,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
                   ) : (
                     <span className="gd-caret-spacer" />
                   )}
-                  {isEditing ? (
-                    <input
-                      ref={inputRef}
-                      className={`gd-entry${editing.mode === "owner" ? " owner" : ""}${invalid ? " invalid" : ""}`}
-                      value={draft}
-                      placeholder={editing.mode === "owner" ? "Owner..." : "Task name..."}
-                      title={
-                        invalid ??
-                        (editing.mode === "owner"
-                          ? "Who owns this task? Enter saves; leave empty to clear."
-                          : "Add dates with [start, end] or [start, days], e.g. [11/20, 5]")
-                      }
-                      autoComplete="off"
-                      spellCheck={false}
-                      onChange={(ev) => {
-                        setDraft(ev.target.value);
-                        setInvalid(null);
-                      }}
-                      onKeyDown={onEntryKey}
-                      onPointerDown={(ev) => ev.stopPropagation()}
-                    />
+                  {isEditing && editing.mode === "name" || (isEditing && editing.mode === "owner" && !columns.includes("owner")) ? (
+                    entryField()
                   ) : (
                     <>
                       <span className="gd-text">{t.text}</span>
-                      {t.owner && <span className="gd-owner" title="Owner">{t.owner}</span>}
+                      {t.owner && !columns.includes("owner") && <span className="gd-owner" title="Owner">{t.owner}</span>}
                     </>
                   )}
                 </div>
@@ -614,6 +917,38 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
                     ))}
                   </div>
                 </div>
+                {shownColumns.map((c) => {
+                  const span = spanOf(project, t.id);
+                  const derived = isSummary && (c.id === "duration" || c.id === "end"); // follows the subtasks
+                  const text =
+                    c.id === "start" ? shortDate(span.start)
+                    : c.id === "end" ? shortDate(addDays(span.end, -1))
+                    : c.id === "duration" ? `${daysBetween(span.start, span.end)}d`
+                    : (t.owner ?? "");
+                  return (
+                    <div
+                      key={c.id}
+                      className={`gd-cell ${c.id}${derived ? " derived" : ""}`}
+                      style={{ width: widths[c.id] }}
+                      title={derived ? "Follows its subtasks" : `Double-click to edit ${c.label.toLowerCase()}`}
+                      onDoubleClick={() => !derived && startEdit(t.id, c.id)}
+                    >
+                      {isEditing && editing.mode === c.id ? (
+                        entryField()
+                      ) : (
+                        <>
+                          <span>{text}</span>
+                          {!derived && (c.id === "start" || c.id === "end") &&
+                            calendarButton((btn) => {
+                              const anchor = btn.getBoundingClientRect();
+                              startEdit(t.id, c.id);
+                              setPicker({ anchor });
+                            })}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             );
           })}
@@ -706,6 +1041,17 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
         </div>
       )}
     </div>
+    {picker && editing && (editing.mode === "start" || editing.mode === "end") && project.tasks[editing.id] && (
+      <DatePicker
+        value={editing.mode === "start" ? spanOf(project, editing.id).start : addDays(spanOf(project, editing.id).end, -1)}
+        anchor={picker.anchor}
+        onPick={pickDate}
+        onClose={() => {
+          setPicker(null);
+          setFocusTick((n) => n + 1);
+        }}
+      />
+    )}
     <div className="gd-toasts" aria-live="polite">
       {toasts.map((t) => (
         <div key={t.id} className="gd-toast">{t.text}</div>
@@ -725,9 +1071,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
 function Bracket({ width }: { width: number }) {
   const w = Math.max(width, 24), t = 5, h = 15;
   const flare = 4; // how far in from the tip the outer side meets the bar
-  const leg = Math.min(11, w / 2 - 1); // where the inner side meets the bar
-  const R = 6; // outer corner: how far down the leg it starts...
-  const Rx = 8; // ...and how far along the bar it ends (wider = shallower)
+  const INNER_ANGLE = 50; // inner side's slope, degrees from horizontal
+  const leg = Math.min((h - t) / Math.tan((INNER_ANGLE * Math.PI) / 180), w / 2 - 1); // where it meets the bar (~8.4px)
+  const R = 4.5; // outer corner: how far down the leg it starts...
+  const Rx = 6; // ...and how far along the bar it ends (wider = shallower)
   const r = 3; // inner corner, measured along each edge
   const lo = Math.hypot(flare, h), ox = flare - (flare / lo) * R, oy = (h / lo) * R; // on the outer side, R from its corner
   const li = Math.hypot(leg, h - t), ix = (leg / li) * r, iy = ((h - t) / li) * r; // step along the inner side

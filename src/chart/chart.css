@@ -1,17 +1,13 @@
-/* GanttDammit chart: tasklist (left) + timeline (right). Colours come from App.css tokens. */
+/* GanttDammit chart: tasklist (left) + timeline (right). Colours come from the tokens in App.css (light + dark). */
 .gd-root { position: absolute; inset: 0; }
+/* The selected row fades from a stronger blue at the window's left edge to the
+   normal selection blue at its right edge, one gradient across tasklist and
+   timeline (fixed to the window, so it lines up and doesn't move on scroll).
+   Slightly see-through so the timeline's grid and weekends still show. */
 .gd-root {
-  --bar: #4f7cf7;
-  --bar-text: #fff;
-  --summary: #23b46d;
-  --bracket: #a3acb6;
-  --bracket-selected: #6e7781;
-  --task-label: #8c959f;
-  --link: #8a96a3;
-  --grid: #eef1f4;
-  --weekend: #f8f9fb;
-  --today: #e5534b;
-  --sel: #eaf1ff;
+  --sel-fade: linear-gradient(to right,
+    color-mix(in srgb, var(--sel-strong) 90%, transparent),
+    color-mix(in srgb, var(--sel) 70%, transparent) 100vw);
 }
 .gd-chart {
   position: absolute;
@@ -26,11 +22,81 @@
 /* header */
 .gd-corner {
   position: sticky; top: 0; left: 0; z-index: 5;
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 0 4px 0 12px;
+  display: flex; align-items: stretch;
   background: var(--bg); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
   color: var(--muted);
 }
+.gd-corner-name {
+  position: relative; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 12px;
+}
+.gd-corner-title { margin-right: 6px; }
+.gd-corner-gap { flex: 1; }
+.gd-colhead, .gd-cell {
+  flex: none; display: flex; align-items: center; padding: 0 8px;
+  border-left: 1px solid var(--grid); white-space: nowrap; overflow: hidden;
+}
+.gd-colhead { position: relative; font-size: 12px; }
+/* Drag a heading's right edge to resize the column. */
+.gd-colresize {
+  position: absolute; top: 0; bottom: 0; right: 0; width: 7px; z-index: 2; cursor: col-resize;
+}
+.gd-colresize::after {
+  content: ""; position: absolute; top: 25%; bottom: 25%; left: 3px; width: 2px; border-radius: 1px;
+  background: transparent; transition: background 0.1s;
+}
+.gd-colresize:hover::after, body.gd-col-resizing .gd-colresize::after { background: var(--accent); }
+body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; user-select: none; }
+/* Date cells: a calendar button on the right (on hover, and while editing). */
+.gd-cell { position: relative; }
+.gd-cal-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 20px; height: 20px; margin-left: auto; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--muted); cursor: pointer; visibility: hidden;
+}
+.gd-cal-btn svg { width: 14px; height: 14px; }
+.gd-cal-btn:hover { background: var(--toolbar-bg); color: var(--accent); }
+.gd-cell:hover .gd-cal-btn, .gd-datefield .gd-cal-btn { visibility: visible; }
+.gd-datefield { display: flex; align-items: center; flex: 1; min-width: 0; gap: 2px; }
+.gd-datefield .gd-entry { margin: 0 0 0 -4px; }
+/* calendar popup */
+.dp {
+  position: fixed; z-index: 50; width: 232px; padding: 8px;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 28px var(--shadow); font-size: 12px; user-select: none;
+}
+.dp button { font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; border-radius: 6px; }
+.dp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.dp-nav { width: 28px; height: 28px; font-size: 18px !important; line-height: 1; color: var(--muted) !important; }
+.dp-nav:hover, .dp-title:hover { background: var(--toolbar-bg) !important; }
+.dp-title { flex: 1; height: 28px; font-weight: 600 !important; }
+.dp-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dp-dow { text-align: center; color: var(--muted); font-size: 11px; padding: 2px 0 4px; }
+.dp-day { height: 28px; }
+.dp-day.weekend { color: var(--muted) !important; }
+.dp-day.other { opacity: 0.4; }
+.dp-day:hover, .dp-cell:hover { background: var(--toolbar-bg) !important; }
+.dp-day.today, .dp-cell.today { box-shadow: inset 0 0 0 1px var(--accent); }
+.dp-day.selected, .dp-cell.selected { background: var(--accent) !important; color: #fff !important; }
+.dp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px 0; }
+.dp-cell { height: 40px; }
+.dp-foot { display: flex; justify-content: center; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--grid); }
+.dp-foot button { padding: 4px 10px; color: var(--accent) !important; }
+.dp-foot button:hover { background: var(--toolbar-bg) !important; }
+.gd-cell { height: 100%; color: var(--fg); cursor: default; }
+.gd-cell > span { overflow: hidden; text-overflow: ellipsis; }
+.gd-cell.duration, .gd-colhead.duration { justify-content: flex-end; }
+.gd-cell.derived { color: var(--muted); }
+.gd-cell .gd-entry { margin: 0 -4px; padding: 0 4px; }
+.gd-colpick { position: relative; display: inline-flex; }
+.gd-colmenu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 20;
+  display: flex; flex-direction: column; min-width: 130px; padding: 4px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 6px 20px var(--shadow); color: var(--fg);
+}
+.gd-colmenu label { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; cursor: pointer; font-size: 12px; }
+.gd-colmenu label:hover { background: var(--toolbar-bg); }
+.gd-colmenu input { margin: 0; accent-color: var(--accent); }
 .gd-scale {
   position: sticky; top: 0; z-index: 4;
   background: var(--bg); border-bottom: 1px solid var(--border);
@@ -51,8 +117,8 @@
   position: sticky; left: 0; z-index: 3; /* above everything in the timeline while scrolling */
   background: var(--bg); border-right: 1px solid var(--border);
 }
-.gd-row { position: relative; display: flex; align-items: center; border-bottom: 1px solid var(--grid); }
-.gd-row.selected { background: var(--sel); }
+.gd-row { position: relative; display: flex; align-items: center; border-bottom: 1px solid var(--grid); font-size: 12px; }
+.gd-row.selected { background: var(--sel-fade) fixed; }
 .gd-row.summary .gd-text { font-weight: 600; }
 .gd-name {
   flex: 1; min-width: 0; height: 100%;
@@ -67,7 +133,7 @@
 .gd-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gd-owner {
   flex: none; margin-left: 8px; padding: 1px 6px;
-  font-size: 12px; color: var(--muted);
+  font-size: 11px; color: var(--muted);
   background: var(--toolbar-bg); border: 1px solid var(--border); border-radius: 10px;
 }
 .gd-entry {
@@ -77,39 +143,43 @@
   border: 1px solid var(--accent); border-radius: 4px; outline: none;
   user-select: text;
 }
-.gd-entry::placeholder { color: #9aa4ad; }
+.gd-entry::placeholder { color: var(--placeholder); }
 .gd-entry.owner::placeholder { font-style: italic; }
-.gd-entry.invalid { border-color: #cf222e; background: var(--error-bg); }
+.gd-entry.invalid { border-color: var(--danger); background: var(--error-bg); }
 .gd-drop-line { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); pointer-events: none; }
 
 /* row ⋯ menu: the toolbar is wider than its cell and positioned against the row */
-.gd-actions { flex: none; width: 36px; height: 100%; display: flex; align-items: center; justify-content: center; }
+.gd-actions { position: relative; flex: none; width: 36px; height: 100%; display: flex; align-items: center; justify-content: center; }
 .gd-dots { display: inline-flex; padding: 4px; border-radius: 4px; color: var(--muted); cursor: pointer; }
 .gd-menu {
   position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
   height: calc(var(--row-h) - 8px);
   display: none; align-items: center; gap: 2px; padding: 0 4px;
   background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 6px var(--shadow);
   z-index: 5;
 }
 .gd-actions:hover .gd-menu, .gd-actions:focus-within .gd-menu { display: flex; }
 .gd-actions:hover .gd-dots { visibility: hidden; }
 .gd-menu button, .gd-head-add {
   display: inline-flex; align-items: center; justify-content: center;
-  height: calc(var(--row-h) - 14px); aspect-ratio: 1;
+  height: calc(var(--row-h) - 10px); aspect-ratio: 1;
   padding: 0; border: 0; border-radius: 4px;
   background: transparent; color: var(--fg); cursor: pointer;
 }
 .gd-menu button:hover, .gd-head-add:hover { background: var(--toolbar-bg); color: var(--accent); }
 .gd-head-add { height: 26px; color: var(--muted); }
+/* New task: a small solid blue button right after the "Tasks" heading */
+.gd-head-add.new { height: 22px; border-radius: 6px; background: var(--accent); color: #fff; }
+.gd-head-add.new:hover { background: color-mix(in srgb, var(--accent) 85%, #000); color: #fff; }
+.gd-head-add.new svg { width: 14px; height: 14px; stroke-width: 2; }
 
 /* timeline */
 .gd-timeline { position: relative; overflow: hidden; z-index: 0; isolation: isolate; /* bars/links stack inside, never over the tasklist */ }
 .gd-gridline { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--grid); pointer-events: none; }
 .gd-gridline.weekend { background: var(--weekend); }
 .gd-row-bg { position: absolute; left: 0; right: 0; border-bottom: 1px solid var(--grid); pointer-events: none; }
-.gd-row-bg.selected { background: color-mix(in srgb, var(--sel) 70%, transparent); }
+.gd-row-bg.selected { background: var(--sel-fade) fixed; }
 .gd-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--today); opacity: 0.6; pointer-events: none; z-index: 1; }
 
 .gd-bar {
@@ -122,9 +192,9 @@
 /* Every task's name sits just left of its bar (or bracket): small, grey, right-aligned. */
 .gd-bar-text {
   position: absolute; right: 100%; top: 0; width: max-content; max-width: 240px;
-  margin-right: 19px; line-height: 24px; /* = BAR_H; clear of the start link circle */
+  margin-right: 19px; line-height: 22px; /* = BAR_H; clear of the start link circle */
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right;
-  font-size: 11px; font-weight: 500; color: var(--task-label); pointer-events: none;
+  font-size: 10px; font-weight: 500; color: var(--task-label); pointer-events: none;
 }
 /* A super-task isn't a bar: it's a grey downward bracket spanning its
    subtasks. The box stays
@@ -132,7 +202,7 @@
    the box's middle, where links attach. */
 .gd-bar.summary { background: transparent; overflow: visible; }
 .gd-bracket {
-  position: absolute; left: 0; top: 9px; overflow: visible; pointer-events: none;
+  position: absolute; left: 0; top: 8px; overflow: visible; pointer-events: none; /* top bar centred on the box (BAR_H / 2) */
 }
 .gd-bracket path {
   fill: var(--bracket);
@@ -172,5 +242,5 @@
 .gd-toasts { position: absolute; left: 0; right: 0; bottom: 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 10; }
 .gd-toast {
   max-width: 560px; padding: 8px 12px; border-radius: 6px;
-  background: #1f2328; color: #fff; font-size: 13px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  background: var(--toast-bg); color: var(--toast-fg); font-size: 13px; box-shadow: 0 4px 12px var(--shadow);
 }

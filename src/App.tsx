@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { openStore, type Project, type ProjectStore } from "./data";
 import { openBundleFromFile, saveBundleToFile } from "./data/files";
 import { Chart, type ChartApi, type ZoomLevel } from "./chart/Chart";
-import { columnWidth } from "./chart/scale";
+import { columnWidth, zoomBy } from "./chart/scale";
 import { confirmDialog } from "./confirm";
 import { ProjectPicker } from "./ProjectPicker";
+import { Icon } from "./chart/icons";
+import { ThemeToggle } from "./ThemeToggle";
 import "./App.css";
 
 export default function App() {
@@ -13,6 +15,15 @@ export default function App() {
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [zoom, setZoom] = useState<ZoomLevel>("day");
   const [zoomValue, setZoomValue] = useState(50); // timeline column width, 0..100 within the level
+  // Pinch events arrive faster than renders: keep the latest zoom in a ref.
+  const zoomNow = useRef({ level: zoom, value: zoomValue });
+  zoomNow.current = { level: zoom, value: zoomValue };
+  const onPinch = useCallback((factor: number) => {
+    const z = zoomBy(zoomNow.current.level, zoomNow.current.value, factor);
+    zoomNow.current = z;
+    setZoom(z.level);
+    setZoomValue(z.value);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [chartApi, setChartApi] = useState<ChartApi | null>(null);
   const [history, setHistory] = useState({ canUndo: false, canRedo: false });
@@ -102,28 +113,30 @@ export default function App() {
         <button onClick={onDelete} disabled={!current}>Delete</button>
         <span className="sep" />
         <button
+          className="icon-btn"
           title={`Undo (${undoKey})`}
           aria-label="Undo"
           disabled={!history.canUndo}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => chartApi?.undo()}
         >
-          ↶ Undo
+          <Icon name="undo" />
         </button>
         <button
+          className="icon-btn"
           title={`Redo (${redoKey})`}
           aria-label="Redo"
           disabled={!history.canRedo}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => chartApi?.redo()}
         >
-          Redo ↷
+          <Icon name="redo" />
         </button>
-        <span className="sep" />
         <span className="sep" />
         <button onClick={onImport}>Import…</button>
         <button onClick={onExport} disabled={!current}>Export…</button>
         <span className="spacer" />
+        <ThemeToggle />
 
         <div className="zoom-control">
           <div className="zoom" role="group" aria-label="Timeline scale">
@@ -161,6 +174,7 @@ export default function App() {
             projectId={currentId}
             zoomLevel={zoom}
             zoomValue={zoomValue}
+            onPinch={onPinch}
             onError={report}
             onReady={setChartApi}
             onHistory={setHistory}

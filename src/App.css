@@ -1,4 +1,8 @@
+/* Colour tokens, light by default. Dark applies when the user picks it
+   (data-theme="dark", set by the toggle) or, before they've picked, when the
+   system is dark. index.html sets data-theme before first paint. */
 :root {
+  color-scheme: light;
   --bg: #ffffff;
   --fg: #1f2328;
   --muted: #59636e;
@@ -7,11 +11,92 @@
   --accent: #0969da;
   --error-bg: #ffebe9;
   --error-fg: #82071e;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --danger: #cf222e;
+  --placeholder: #9aa4ad;
+  --shadow: rgba(0, 0, 0, 0.14);
+  --toast-bg: #1f2328;
+  --toast-fg: #ffffff;
+  /* chart */
+  --bar: #4f7cf7;
+  --bar-text: #fff;
+  --summary: #23b46d;
+  --bracket: #a3acb6;
+  --bracket-selected: #6e7781;
+  --task-label: #8c959f;
+  --link: #8a96a3;
+  --grid: #eef1f4;
+  --weekend: #f8f9fb;
+  --today: #e5534b;
+  --sel: #eaf1ff;
+  --sel-strong: #c2d7ff; /* left end of the selected row's fade */
+  /* The font ships with the app (see main.tsx); the rest only cover a failed load. */
+  font-family: "Roboto Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "tnum"; /* even-width digits so dates line up */
   font-size: 14px;
   color: var(--fg);
   background: var(--bg);
 }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0f1419;
+    --fg: #e6edf3;
+    --muted: #9198a1;
+    --border: #30363d;
+    --toolbar-bg: #161b22;
+    --accent: #4493f8;
+    --error-bg: #3c1618;
+    --error-fg: #ffa198;
+    --danger: #f85149;
+    --placeholder: #6e7681;
+    --shadow: rgba(0, 0, 0, 0.5);
+    --toast-bg: #e6edf3;
+    --toast-fg: #0f1419;
+    --bar: #4a7cf0;
+    --bar-text: #fff;
+    --summary: #2ea86a;
+    --bracket: #5d6772;
+    --bracket-selected: #8b949e;
+    --task-label: #7d8590;
+    --link: #6e7681;
+    --grid: #1e242c;
+    --weekend: #131920;
+    --today: #f85149;
+    --sel: #182a45;
+    --sel-strong: #21406e;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1419;
+  --fg: #e6edf3;
+  --muted: #9198a1;
+  --border: #30363d;
+  --toolbar-bg: #161b22;
+  --accent: #4493f8;
+  --error-bg: #3c1618;
+  --error-fg: #ffa198;
+  --danger: #f85149;
+  --placeholder: #6e7681;
+  --shadow: rgba(0, 0, 0, 0.5);
+  --toast-bg: #e6edf3;
+  --toast-fg: #0f1419;
+  --bar: #4a7cf0;
+  --bar-text: #fff;
+  --summary: #2ea86a;
+  --bracket: #5d6772;
+  --bracket-selected: #8b949e;
+  --task-label: #7d8590;
+  --link: #6e7681;
+  --grid: #1e242c;
+  --weekend: #131920;
+  --today: #f85149;
+  --sel: #182a45;
+  --sel-strong: #21406e;
+}
+
+body { background: var(--bg); }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -33,13 +118,20 @@ html, body, #root { height: 100%; margin: 0; }
 
 .toolbar button, .toolbar select, .toolbar input {
   font: inherit;
-  padding: 4px 10px;
+  font-size: 12px;
+  padding: 4px 9px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg);
   color: var(--fg);
 }
 .toolbar button { cursor: pointer; }
+.toolbar .icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 4px; border-color: transparent; background: transparent; color: var(--muted);
+}
+.toolbar .icon-btn:hover:not(:disabled) { background: var(--bg); border-color: var(--border); color: var(--fg); }
+.toolbar .icon-btn svg { width: 18px; height: 18px; }
 .toolbar button:disabled { opacity: 0.5; cursor: default; }
 /* project picker: name field + ▾ list in one control */
 .project-picker {
@@ -58,11 +150,12 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .toolbar .project-picker .caret:hover, .project-picker.open .caret { color: var(--fg); background: var(--toolbar-bg); }
 .project-menu {
+  font-size: 12px;
   position: absolute; top: calc(100% + 4px); left: -1px; z-index: 20;
   min-width: calc(100% + 2px); max-height: 60vh; overflow-y: auto;
   margin: 0; padding: 4px; list-style: none;
   background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 6px 20px var(--shadow);
 }
 .project-menu li {
   display: flex; align-items: center; gap: 6px;
@@ -91,3 +184,20 @@ html, body, #root { height: 100%; margin: 0; }
 
 .chart { flex: 1; min-height: 0; position: relative; }
 .loading { padding: 24px; color: var(--muted); }
+
+/* light/dark toggle: a round button; the moon shows in light mode, the sun in dark */
+.toolbar .theme-toggle {
+  position: relative; width: 30px; height: 30px; padding: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
+  color: var(--muted);
+}
+.toolbar .theme-toggle:hover { color: var(--fg); border-color: var(--muted); }
+.theme-toggle svg {
+  position: absolute; width: 16px; height: 16px;
+  transition: transform 0.35s ease, opacity 0.25s ease;
+}
+.theme-toggle .sun { transform: rotate(-90deg) scale(0.4); opacity: 0; }
+.theme-toggle .moon { transform: none; opacity: 1; }
+.theme-toggle.dark .sun { transform: none; opacity: 1; }
+.theme-toggle.dark .moon { transform: rotate(90deg) scale(0.4); opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .theme-toggle svg { transition: none; } }

@@ -3,6 +3,10 @@ const PATHS = {
   delete: <path d="M4 4l8 8M12 4l-8 8" />,
   outdent: <path d="M3 3v10M13 8H6M9 5 6 8l3 3" />,
   indent: <path d="M13 3v10M3 8h7M7 5l3 3-3 3" />,
+  undo: <path d="M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a3.5 3.5 0 0 1 0 7H8" />,
+  redo: <path d="M10.5 3.5l3 3-3 3M13.5 6.5h-7a3.5 3.5 0 0 0 0 7H8" />,
+  calendar: <path d="M3 4.5h10v9H3zM3 7.5h10M6 3v3M10 3v3" />,
+  columns: <path d="M2.5 3.5h11v9h-11zM6.5 3.5v9M10 3.5v9" />,
   owner: (
     <>
       <circle cx="8" cy="5.5" r="2.5" />

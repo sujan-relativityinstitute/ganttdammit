@@ -16,6 +16,29 @@ export function columnWidth(level: ZoomLevel, value: number): number {
 
 export const pxPerDay = (level: ZoomLevel, value: number) => columnWidth(level, value) / LEVELS[level].daysPerCol;
 
+const ORDER: ZoomLevel[] = ["month", "week", "day"]; // coarse -> fine
+
+/** Slider position (unclamped) that gives `ppd` pixels per day in `level`. */
+function valueFor(level: ZoomLevel, ppd: number): number {
+  const { min, max, daysPerCol } = LEVELS[level];
+  return (100 * Math.log((ppd * daysPerCol) / min)) / Math.log(max / min);
+}
+
+/**
+ * Zoom by `factor` (>1 = in), e.g. from a pinch. Moves the slider in equal
+ * steps and, past either end, carries on into the next scale (Day/Week/Month)
+ * at the same pixels-per-day, so pinching feels continuous.
+ */
+export function zoomBy(level: ZoomLevel, value: number, factor: number): { level: ZoomLevel; value: number } {
+  const { min, max, daysPerCol } = LEVELS[level];
+  const ppd = (min * Math.pow(max / min, value / 100) * factor) / daysPerCol;
+  let i = ORDER.indexOf(level);
+  let v = valueFor(level, ppd);
+  while (v > 100 && i < ORDER.length - 1) v = valueFor(ORDER[++i], ppd);
+  while (v < 0 && i > 0) v = valueFor(ORDER[--i], ppd);
+  return { level: ORDER[i], value: Math.max(0, Math.min(100, v)) };
+}
+
 const startOfWeek = (d: Date) => addDays(startOfDay(d), -((d.getDay() + 6) % 7)); // Monday
 const startOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
 

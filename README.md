@@ -34,12 +34,17 @@ Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**.
 - **Dependencies are enforced.** A dependent task can never start before its gating task ends (or the equivalent for start-to-start, finish-to-finish and start-to-finish links, including lag). Linking, moving, resizing or re-dating a task pushes everything downstream later, cascading through the chain. Each task remembers where you last put it. When a constraint loosens (you move a gating task earlier, shorten it, remove a link, or delete the task holding it back), the tasks it had pushed follow it back, cascading downstream, as far as their other gating tasks allow and never earlier than where you put them. Dragging a dependent task too early snaps it back. Links that would form a loop, or connect a task to its own parent or subtask, are refused.
 - Finish-to-start dependencies are drawn as a ┐: out of the end of a bar, then down onto the next bar, just inside its left edge.
 - **On the timeline:** drag a bar to move it, or drag its left or right edge to change its dates. Hover a bar to show a small circle at each end, and drag from a circle onto another bar to link them. End → start is finish-to-start, and the other combinations give the other three link types. Double-click a link to delete it. The red line marks today, and weekends are shaded in the Day scale.
-- **In the tasklist:** drag a row up or down to reorder it. ▸/▾ collapses or expands a summary.
-- **Undo / Redo:** ⌘Z and ⇧⌘Z (Ctrl+Z and Ctrl+Y elsewhere), or the toolbar buttons. History holds the last **30** changes for the open project, and it starts fresh when you switch projects or reload. Adding a task and typing its name count as one step, so a typed list undoes one row at a time. Expanding or collapsing a summary isn't an undo step. While you're typing in a field, ⌘Z undoes your typing as usual.
-- The tasklist shows task names only. Dates and durations are on the timeline, where each bar's name sits just to its left in small grey type.
-- The Day/Week/Month buttons pick the timeline scale. The slider under them sets the zoom within that scale.
+- **In the tasklist:** **↑ / ↓** move the selection from row to row. Drag a row to reorder it, or select it and press **⌥↑ / ⌥↓** to move it one place among its siblings (a super-task takes its subtasks along; it stops at the top or bottom of its group). ▸/▾ collapses or expands a summary.
+- **Undo / Redo:** ⌘Z and ⇧⌘Z (Ctrl+Z and Ctrl+Y elsewhere), or the ↶ ↷ toolbar buttons. History holds the last **30** changes for the open project, and it starts fresh when you switch projects or reload. Adding a task and typing its name count as one step, so a typed list undoes one row at a time. Expanding or collapsing a summary isn't an undo step. While you're typing in a field, ⌘Z undoes your typing as usual.
+- **Columns:** the ▥ button in the tasklist header adds **Start**, **Duration**, **End** and **Owner** columns (none by default; your choice is remembered in this browser). Double-click a cell to edit it: Start moves the task, Duration takes `5`, `2w` or `3m`, End takes a date. A super-task's Duration and End follow its subtasks, so they're shown in grey and can't be edited. Date cells also have a **calendar** button (on hover, and while editing): it opens a month view; click its title to jump to a month, then a year. Drag the right edge of any column heading, including Tasks, to resize it. Widths are remembered in this browser.
+- By default the tasklist shows task names only. Dates and durations are on the timeline, where each bar's name sits just to its left in small grey type.
+- The Day/Week/Month buttons pick the timeline scale. The slider under them sets the zoom within that scale. On a trackpad, **pinch** on the timeline to zoom smoothly around the pointer. Pinching past the end of a scale carries on into the next one (Day ↔ Week ↔ Month). Ctrl+scroll wheel does the same with a mouse.
 
 Parser rules and examples are in `src/entry/parseEntry.ts`, with tests in `parseEntry.test.ts` (`npm test`).
+
+## Light and dark
+
+The round ☾/☀ button in the toolbar switches between light and dark. Until you click it, the app follows your system setting. After that, your choice is remembered in this browser. Both palettes are the colour tokens at the top of `src/App.css`.
 
 ## Projects
 
@@ -54,6 +59,8 @@ npm install
 npm run dev     # then open http://localhost:1420. It reloads by itself as code changes.
 npm test        # unit tests: date parser + project model (tree ops, dependency rules)
 ```
+
+The UI font is **Roboto**, bundled with the app (`@fontsource-variable/roboto`, imported in `src/main.tsx`), so it looks the same on every platform and works offline.
 
 Projects are stored in the browser's local storage for `localhost:1420`. Clearing site data for it deletes them, so use **Export…** to keep a `.gantt.json` backup. **Import…** loads one back as a new project.
 

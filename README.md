@@ -14,7 +14,7 @@ Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**.
 ## Quick entry
 
 - **+** in the tasklist header adds a top-level task at the end. No dialog: a blank field opens with the cursor ready.
-- Each row ends in **⋯**. Hovering it shows a small toolbar, left to right: **×** (delete), **owner** (person icon), **outdent**, **indent**, and **+** (new task directly below, same level). × deletes a plain task immediately. A task with subtasks asks first, since there's no undo. Owner opens the same inline field with an "Owner..." placeholder. Enter saves it, an empty value clears it, and the owner appears as a small tag after the task name.
+- Each row ends in **⋯**. Hovering it shows a small toolbar, left to right: **×** (delete), **owner** (person icon), **outdent**, **indent**, and **+** (new task directly below, same level). × deletes a plain task immediately. A task with subtasks asks first, because it removes everything under it. Owner opens the same inline field with an "Owner..." placeholder. Enter saves it, an empty value clears it, and the owner appears as a small tag after the task name.
 - Type a name. Optionally put `[start, end]` or `[start, days]` anywhere in it:
   - `Design review [11/20, 11/24]` covers Nov 20 to 24, inclusive (5 days)
   - `Build [20 Nov; 7]` starts Nov 20 and runs 7 days
@@ -27,12 +27,13 @@ Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**.
 - An unreadable bracket turns the field red, and Enter is blocked until it's fixed. Hover over the field to see why.
 - **Escape** on a just-added task removes it. On an existing task, Escape cancels the edit.
 - **Double-click** a task (row or bar) to edit it the same way. Unnamed tasks open blank.
-- **Super-tasks and subtasks.** **Tab** makes the selected task a subtask of the task above it, and **Shift+Tab** moves it out one level. Both also work while you're typing a name, so you can build an outline from the keyboard. The row menu, the **⇤ Outdent / Indent ⇥** toolbar buttons, and dragging rows in the tasklist do the same.
-- A task with subtasks becomes a summary: its bar (green) spans its subtasks automatically. When its last subtask leaves, it goes back to a normal task with its own dates. No dependency link is kept between a task and its own parent.
-- **Dependencies are enforced.** A dependent task can never start before its gating task ends (or the equivalent for start-to-start, finish-to-finish and start-to-finish links, including lag). Linking, moving, resizing or re-dating a task pushes everything downstream later, cascading through the chain. Tasks are only pushed later, never pulled earlier. Dragging a dependent task too early snaps it back. Links that would form a loop, or connect a task to its own parent or subtask, are refused.
+- **Super-tasks and subtasks.** **Tab** makes the selected task a subtask of the task above it, and **Shift+Tab** moves it out one level. Both also work while you're typing a name, so you can build an outline from the keyboard. The row ⋯ menu and dragging rows in the tasklist do the same.
+- A task with subtasks becomes a summary. On the timeline it's drawn as a green downward bracket, not a bar, spanning its subtasks automatically, with its name above. It can still be dragged (moving all its subtasks) and linked. When its last subtask leaves, it goes back to a normal task with its own dates. No dependency link is kept between a task and its own parent.
+- **Dependencies are enforced.** A dependent task can never start before its gating task ends (or the equivalent for start-to-start, finish-to-finish and start-to-finish links, including lag). Linking, moving, resizing or re-dating a task pushes everything downstream later, cascading through the chain. Tasks are only pushed later, never pulled earlier, except when a dependency is removed: each task remembers where you last put it, so removing a link (or deleting the task holding it back) moves the tasks it pushed, and everything downstream of them, back there, as far as their other dependencies allow. Dragging a dependent task too early snaps it back. Links that would form a loop, or connect a task to its own parent or subtask, are refused.
 - Finish-to-start dependencies are drawn as a ┐: out of the end of a bar, then down onto the next bar, just inside its left edge.
 - **On the timeline:** drag a bar to move it, or drag its left or right edge to change its dates. Hover a bar to show a small circle at each end, and drag from a circle onto another bar to link them. End → start is finish-to-start, and the other combinations give the other three link types. Double-click a link to delete it. The red line marks today, and weekends are shaded in the Day scale.
 - **In the tasklist:** drag a row up or down to reorder it. ▸/▾ collapses or expands a summary.
+- **Undo / Redo:** ⌘Z and ⇧⌘Z (Ctrl+Z and Ctrl+Y elsewhere), or the toolbar buttons. History holds the last **30** changes for the open project, and it starts fresh when you switch projects or reload. Adding a task and typing its name count as one step, so a typed list undoes one row at a time. Expanding or collapsing a summary isn't an undo step. While you're typing in a field, ⌘Z undoes your typing as usual.
 - The tasklist shows task names only. Dates and durations are on the timeline.
 - The Day/Week/Month buttons pick the timeline scale. The slider under them sets the zoom within that scale.
 
@@ -65,6 +66,7 @@ src/
     ops.ts                   every edit: create/delete/indent/outdent/move, quick entry, links, drag/resize
     schedule.ts              dependency enforcement (FS/SS/FF/SF + lag), loop detection
     persist.ts               model <-> storage rows; writes a Draft's diff to the store
+    history.ts               undo/redo (30 steps): each step remembers the rows one action touched
   chart/                     our own Gantt UI (React)
     Chart.tsx                tasklist + timeline: rows, bars, ┐ links, ⋯ menu, inline entry, drags
     useProject.ts            project state; act(fn) applies an edit and saves the diff in order
@@ -78,7 +80,7 @@ src/
 src-tauri/                   dormant desktop shell; migrations/ hold the SQL schema
 ```
 
-Every change goes through `act(fn)` in `useProject`. The function edits a `Draft`, and the resulting diff is saved. That's also the one place undo/redo will hook in.
+Every change goes through `act(fn)` in `useProject`. The function edits a `Draft`, the resulting diff is saved, and the change is recorded as an undo step. `merge` folds it into the previous step; `history: false` keeps it out.
 
 ## Data model
 

@@ -17,6 +17,8 @@ export interface TaskRow {
   type: TaskType;
   /** 'YYYY-MM-DD HH:MM', local time — matches gantt.config.date_format */
   start_date: string;
+  /** Where the user put it before any dependency pushed it later (same format). */
+  planned_start?: string | null;
   duration: number;
   progress: number;
   sort_order: number;

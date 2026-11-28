@@ -19,6 +19,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/0002_task_owner.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 3,
+            description: "tasks.planned_start",
+            sql: include_str!("../migrations/0003_task_planned_start.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

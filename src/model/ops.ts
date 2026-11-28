@@ -15,7 +15,7 @@ import {
   type LinkType,
   type Task,
 } from "./project";
-import { enforce, linkProblem, type EnforceResult } from "./schedule";
+import { enforce, linkProblem, relax, type EnforceResult } from "./schedule";
 
 /**
  * Every change the UI can make, as functions on a Draft. Each one leaves the
@@ -42,6 +42,7 @@ export function createTask(
     parentId: opts.parentId,
     text: DEFAULT_TASK_NAME,
     start: startOfDay(opts.start ?? new Date()),
+    planned: startOfDay(opts.start ?? new Date()),
     duration: DEFAULT_DURATION,
     progress: 0,
     sortOrder: index,
@@ -67,18 +68,30 @@ export function deleteTask(d: Draft, id: Id) {
   const t = d.tasks[id];
   if (!t) return;
   const doomed = new Set([id, ...descendantsOf(d.project, id)]);
-  for (const l of Object.values(d.links)) if (doomed.has(l.source) || doomed.has(l.target)) d.removeLink(l.id);
+  const freed: Id[] = [];
+  for (const l of Object.values(d.links)) {
+    if (!doomed.has(l.source) && !doomed.has(l.target)) continue;
+    d.removeLink(l.id);
+    if (!doomed.has(l.target)) freed.push(l.target);
+  }
   for (const x of doomed) d.removeTask(x);
   d.setOrder(siblings(d, t.parentId));
+  // Tasks this one was holding back go back to where they were.
+  return relax(d, freed);
 }
 
-/** Drop links between a task and its own parent/child: they mean nothing. */
-function dropAncestorLinks(d: Draft, id: Id) {
+/** Drop links between a task and its own parent/child: they mean nothing. Returns their targets. */
+function dropAncestorLinks(d: Draft, id: Id): Id[] {
+  const freed: Id[] = [];
   for (const l of Object.values(d.links)) {
     if (l.source !== id && l.target !== id) continue;
     const other = l.source === id ? l.target : l.source;
-    if (isAncestor(d.project, other, id) || isAncestor(d.project, id, other)) d.removeLink(l.id);
+    if (isAncestor(d.project, other, id) || isAncestor(d.project, id, other)) {
+      d.removeLink(l.id);
+      freed.push(l.target);
+    }
   }
+  return freed;
 }
 
 /** Move `id` to `parentId` at `index`. Refuses to move a task into its own subtree. */
@@ -93,9 +106,10 @@ export function moveTo(d: Draft, id: Id, parentId: Id | null, index: number): Op
   d.updateTask(id, { parentId });
   d.setOrder(to);
   if (parentId) d.updateTask(parentId, { isOpen: true });
-  dropAncestorLinks(d, id);
+  const freed = dropAncestorLinks(d, id);
   // The old parent may have shrunk, the new one grown: re-check everything near.
-  return enforce(d, [id, ...(t.parentId ? [t.parentId] : []), ...(parentId ? [parentId] : [])]);
+  const r = enforce(d, [id, ...(t.parentId ? [t.parentId] : []), ...(parentId ? [parentId] : [])]);
+  return freed.length ? relax(d, freed) : r;
 }
 
 /** Make `id` a subtask of the task above it (same level). */
@@ -155,8 +169,16 @@ export function moveDates(d: Draft, id: Id, start: Date): OpResult {
   const p = d.project;
   const delta = daysBetween(spanOf(p, id).start, start);
   if (!delta) return {};
-  const leaves = hasChildren(p, id) ? descendantsOf(p, id).filter((c) => !hasChildren(p, c)) : [id];
-  for (const c of leaves) d.updateTask(c, { start: addDays(d.task(c).start, delta) });
+  if (!hasChildren(p, id)) {
+    d.updateTask(id, { start: addDays(d.task(id).start, delta) });
+    return enforce(d, [id]);
+  }
+  // Moving a summary carries each subtask's remembered position along with it.
+  const leaves = descendantsOf(p, id).filter((c) => !hasChildren(p, c));
+  for (const c of leaves) {
+    const t = d.task(c);
+    d.updateTask(c, { start: addDays(t.start, delta), planned: addDays(t.planned, delta) });
+  }
   return enforce(d, [id, ...leaves]);
 }
 
@@ -175,8 +197,16 @@ export function addLink(d: Draft, source: Id, target: Id, type: LinkType = FS, l
   return { ...enforce(d, [target]), id };
 }
 
-export function deleteLink(d: Draft, id: Id) {
-  if (d.links[id]) d.removeLink(id);
+/**
+ * Remove a dependency. Tasks it had pushed later go back to where they were
+ * before (as far as their other dependencies allow), and so does everything
+ * downstream of them.
+ */
+export function deleteLink(d: Draft, id: Id): OpResult {
+  const l = d.links[id];
+  if (!l) return {};
+  d.removeLink(id);
+  return relax(d, [l.target]);
 }
 
 /**

@@ -3,12 +3,20 @@ import type { ProjectStore } from "../data";
 import { saveDiff, projectFromRows } from "../model/persist";
 import { edit, isEmptyDiff, type Draft, type Project } from "../model/project";
 import { allIds, enforce } from "../model/schedule";
+import { History } from "../model/history";
 
 /**
  * Holds one project's state. `act(fn)` runs an edit on a Draft, swaps in the
  * new state immediately, and writes the diff to the store in order behind the
- * scenes. (Every change goes through here, which is also where undo will hook in.)
+ * scenes. Every change goes through here, so this is also where undo/redo lives:
+ * each act() is one undo step unless `merge` folds it into the previous one,
+ * and `history: false` keeps view-only changes (expand/collapse) out of it.
  */
+export interface ActOptions {
+  merge?: boolean;
+  history?: boolean;
+}
+
 export function useProject(
   store: ProjectStore,
   projectId: string,
@@ -22,6 +30,8 @@ export function useProject(
   errRef.current = onError;
   const loopRef = useRef(onLoop);
   loopRef.current = onLoop;
+  const history = useRef(new History());
+  const [historySize, setHistorySize] = useState(history.current.size);
 
   const persist = useCallback(
     (p: Project, diff: ReturnType<typeof edit>["diff"]) => {
@@ -57,7 +67,7 @@ export function useProject(
   }, [store, projectId, persist]);
 
   const act = useCallback(
-    <T,>(fn: (d: Draft) => T): T | undefined => {
+    <T,>(fn: (d: Draft) => T, opts: ActOptions = {}): T | undefined => {
       const base = ref.current;
       if (!base) return undefined;
       let out: T | undefined;
@@ -67,6 +77,10 @@ export function useProject(
       const loopAt = (out as { loopAt?: string } | undefined)?.loopAt;
       if (loopAt) loopRef.current(loopAt);
       if (isEmptyDiff(r.diff)) return out;
+      if (opts.history !== false) {
+        history.current.record(base, r.project, r.diff, opts.merge);
+        setHistorySize(history.current.size);
+      }
       ref.current = r.project;
       setProject(r.project);
       persist(r.project, r.diff);
@@ -75,5 +89,22 @@ export function useProject(
     [persist],
   );
 
-  return { project, act, current: () => ref.current };
+  const step = useCallback(
+    (dir: "undo" | "redo"): boolean => {
+      const cur = ref.current;
+      if (!cur) return false;
+      const r = dir === "undo" ? history.current.undo(cur) : history.current.redo(cur);
+      setHistorySize(history.current.size);
+      if (!r) return false;
+      ref.current = r.project;
+      setProject(r.project);
+      if (!isEmptyDiff(r.diff)) persist(r.project, r.diff);
+      return true;
+    },
+    [persist],
+  );
+  const undo = useCallback(() => step("undo"), [step]);
+  const redo = useCallback(() => step("redo"), [step]);
+
+  return { project, act, undo, redo, canUndo: historySize.undo > 0, canRedo: historySize.redo > 0, current: () => ref.current };
 }

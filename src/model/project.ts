@@ -21,6 +21,11 @@ export interface Task {
   parentId: Id | null;
   text: string;
   start: Date;
+  /**
+   * Where the user last put the task. `start` can be later than this when a
+   * dependency pushed it; removing that dependency lets it go back here.
+   */
+  planned: Date;
   duration: number; // days, >= 1
   progress: number;
   sortOrder: number;
@@ -159,8 +164,15 @@ export class Draft {
     this.diff.deletedTasks.delete(t.id);
   }
 
+  /**
+   * Change a task. A new `start` also becomes its `planned` start (the user
+   * put it there) unless the patch gives `planned` itself, as a dependency
+   * push does to keep remembering where the task was.
+   */
   updateTask(id: Id, patch: Partial<Task>) {
     const cur = this.task(id);
+    if (patch.start && !("planned" in patch) && patch.start.getTime() !== cur.start.getTime())
+      patch = { ...patch, planned: patch.start };
     const next = { ...cur, ...patch };
     const changed = (Object.keys(patch) as (keyof Task)[]).some((k) => {
       const a = cur[k];

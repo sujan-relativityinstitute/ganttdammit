@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addLink,
+  deleteLink,
   applyEntry,
   createBelow,
   createTask,
@@ -184,6 +185,79 @@ describe("dependencies", () => {
   });
 
   it("FF/SF types computed from FF constant", () => expect(FF).toBe(2));
+});
+
+describe("removing a dependency", () => {
+  // A 12/1-12/5 gates B (planned 12/2) and C follows B.
+  const chain = () =>
+    build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 5);
+      task(d, ids, "B", D(12, 2), 2);
+      task(d, ids, "C", D(12, 4), 1);
+      task(d, ids, "X", D(12, 1), 3);
+    });
+  const link = (p: Project, s: string, t: string) => {
+    let id = "";
+    const r = edit(p, (d) => (id = addLink(d, s, t).id!));
+    return { p: r.project, id };
+  };
+
+  it("pushed tasks snap back, and so does everything downstream", () => {
+    const { project, ids } = chain();
+    let { p } = link(project, ids.B, ids.C); // C pushed to 12/4 (already there)
+    const ab = link(p, ids.A, ids.B);
+    p = ab.p;
+    expect(span(p, ids.B)).toBe("12/6-12/7");
+    expect(span(p, ids.C)).toBe("12/8-12/8");
+    p = edit(p, (d) => deleteLink(d, ab.id)).project;
+    expect(span(p, ids.B)).toBe("12/2-12/3");
+    expect(span(p, ids.C)).toBe("12/4-12/4");
+  });
+
+  it("a task held by another dependency comes back only as far as that allows", () => {
+    const { project, ids } = chain();
+    let { p } = link(project, ids.X, ids.B); // X ends 12/3: B 12/4
+    const ab = link(p, ids.A, ids.B);
+    p = edit(ab.p, (d) => deleteLink(d, ab.id)).project;
+    expect(span(p, ids.B)).toBe("12/4-12/5");
+  });
+
+  it("a task the user moved after being pushed stays where they put it", () => {
+    const { project, ids } = chain();
+    const ab = link(project, ids.A, ids.B);
+    let p = edit(ab.p, (d) => moveDates(d, ids.B, D(12, 10))).project;
+    p = edit(p, (d) => deleteLink(d, ab.id)).project;
+    expect(span(p, ids.B)).toBe("12/10-12/11");
+  });
+
+  it("deleting the gating task frees its dependents too", () => {
+    const { project, ids } = chain();
+    const { p } = link(project, ids.A, ids.B);
+    const q = edit(p, (d) => deleteTask(d, ids.A)).project;
+    expect(span(q, ids.B)).toBe("12/2-12/3");
+  });
+
+  it("a summary pushed as a whole comes back as a whole", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 5);
+      task(d, ids, "S", D(12, 1), 1);
+      task(d, ids, "s1", D(12, 2), 1, "S");
+      task(d, ids, "s2", D(12, 3), 2, "S");
+    });
+    const ab = link(project, ids.A, ids.S);
+    expect(span(ab.p, ids.S)).toBe("12/6-12/8");
+    const p = edit(ab.p, (d) => deleteLink(d, ab.id)).project;
+    expect(span(p, ids.s1)).toBe("12/2-12/2");
+    expect(span(p, ids.s2)).toBe("12/3-12/4");
+  });
+
+  it("resizing only the end doesn't forget where a pushed task was", () => {
+    const { project, ids } = chain();
+    const ab = link(project, ids.A, ids.B);
+    let p = edit(ab.p, (d) => resize(d, ids.B, D(12, 6), 4)).project;
+    p = edit(p, (d) => deleteLink(d, ab.id)).project;
+    expect(span(p, ids.B)).toBe("12/2-12/5");
+  });
 });
 
 describe("quick entry", () => {

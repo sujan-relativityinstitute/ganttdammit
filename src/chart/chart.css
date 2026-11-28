@@ -22,14 +22,14 @@
 
 /* header */
 .gd-corner {
-  position: sticky; top: 0; left: 0; z-index: 4;
+  position: sticky; top: 0; left: 0; z-index: 5;
   display: flex; align-items: center; justify-content: space-between;
   padding: 0 4px 0 12px;
   background: var(--bg); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
   color: var(--muted);
 }
 .gd-scale {
-  position: sticky; top: 0; z-index: 3;
+  position: sticky; top: 0; z-index: 4;
   background: var(--bg); border-bottom: 1px solid var(--border);
 }
 .gd-scale-row { position: relative; height: 50%; }
@@ -45,7 +45,7 @@
 
 /* tasklist */
 .gd-tasklist {
-  position: sticky; left: 0; z-index: 2;
+  position: sticky; left: 0; z-index: 3; /* above everything in the timeline while scrolling */
   background: var(--bg); border-right: 1px solid var(--border);
 }
 .gd-row { position: relative; display: flex; align-items: center; border-bottom: 1px solid var(--grid); }
@@ -102,7 +102,7 @@
 .gd-head-add { height: 26px; color: var(--muted); }
 
 /* timeline */
-.gd-timeline { position: relative; overflow: hidden; }
+.gd-timeline { position: relative; overflow: hidden; z-index: 0; isolation: isolate; /* bars/links stack inside, never over the tasklist */ }
 .gd-gridline { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--grid); pointer-events: none; }
 .gd-gridline.weekend { background: var(--weekend); }
 .gd-row-bg { position: absolute; left: 0; right: 0; border-bottom: 1px solid var(--grid); pointer-events: none; }
@@ -110,12 +110,34 @@
 .gd-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--today); opacity: 0.6; pointer-events: none; z-index: 1; }
 
 .gd-bar {
+  --bar-radius: 6px; /* keep in step with LINK_RADIUS in Chart.tsx */
   position: absolute; z-index: 2;
   display: flex; align-items: center; justify-content: center;
   background: var(--bar); color: var(--bar-text);
-  border-radius: 4px; font-size: 13px; cursor: grab;
+  border-radius: var(--bar-radius); font-size: 13px; cursor: grab;
 }
-.gd-bar.summary { background: var(--summary); }
+/* A super-task isn't a bar: it's a downward bracket spanning its subtasks,
+   with its name above. The box stays full size so it can still be dragged and
+   linked; the line sits at the box's middle, where links attach. */
+.gd-bar.summary {
+  background: transparent; color: var(--fg);
+  align-items: flex-start; font-size: 12px; font-weight: 600;
+}
+.gd-bar.summary .gd-bar-text { line-height: 1; margin-top: -3px; }
+.gd-bracket {
+  position: absolute; left: 0; right: 0; top: 10px; height: 5px;
+  background: var(--summary); border-radius: 2px 2px 0 0; pointer-events: none;
+}
+.gd-bracket::before, .gd-bracket::after {
+  content: ""; position: absolute; top: 5px; width: 7px; height: 9px;
+  background: var(--summary);
+}
+.gd-bracket::before { left: 0; clip-path: polygon(0 0, 100% 0, 0 100%); }
+.gd-bracket::after { right: 0; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.gd-bar.summary.selected { box-shadow: none; }
+.gd-bar.summary.selected .gd-bracket,
+.gd-bar.summary.selected .gd-bracket::before,
+.gd-bar.summary.selected .gd-bracket::after { background: color-mix(in srgb, var(--summary) 70%, var(--accent)); }
 .gd-bar.selected { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .gd-bar-text { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .gd-resize { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }

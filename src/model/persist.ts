@@ -24,6 +24,7 @@ export function projectFromRows(tasks: TaskRow[], links: LinkRow[]): Project {
       parentId: r.parent_id,
       text: r.text,
       start: fromRowDate(r.start_date),
+      planned: fromRowDate(r.planned_start ?? r.start_date), // rows saved before this existed
       duration: Math.max(1, Number(r.duration) || 1),
       progress: Number(r.progress) || 0,
       sortOrder: Number(r.sort_order) || 0,
@@ -55,6 +56,7 @@ function taskToRow(p: Project, t: Task, projectId: string): TaskInput {
     text: t.text,
     type: hasChildren(p, t.id) ? "project" : "task",
     start_date: toRowDate(t.start),
+    planned_start: toRowDate(t.planned),
     duration: t.duration,
     progress: t.progress,
     sort_order: t.sortOrder,

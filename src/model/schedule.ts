@@ -51,17 +51,10 @@ function shiftTo(d: Draft, id: Id, start: Date): Id[] {
   const p = d.project;
   const delta = Math.round((start.getTime() - spanOf(p, id).start.getTime()) / 86_400_000);
   if (!delta) return [];
-  if (!hasChildren(p, id)) {
-    d.updateTask(id, { start: addDays(d.task(id).start, delta) });
-    return [id];
-  }
-  const moved: Id[] = [];
-  for (const c of descendantsOf(p, id)) {
-    if (hasChildren(p, c)) continue;
-    d.updateTask(c, { start: addDays(d.task(c).start, delta) });
-    moved.push(c);
-  }
-  return moved;
+  const leaves = hasChildren(p, id) ? descendantsOf(p, id).filter((c) => !hasChildren(p, c)) : [id];
+  // A push moves `start` only: `planned` keeps where the user had it.
+  for (const c of leaves) d.updateTask(c, { start: addDays(d.task(c).start, delta), planned: d.task(c).planned });
+  return leaves;
 }
 
 export interface EnforceResult {
@@ -109,6 +102,32 @@ export function enforce(d: Draft, seeds: Iterable<Id>): EnforceResult {
     }
   }
   return loopAt ? { loopAt } : {};
+}
+
+/**
+ * After a dependency is removed: let `seeds` and everything downstream of them
+ * go back to their planned (pre-push) starts, then re-apply the links that
+ * remain. A task held by another dependency only comes back as far as that
+ * one allows. Only tasks that had been pushed move.
+ */
+export function relax(d: Draft, seeds: Iterable<Id>): EnforceResult {
+  const p = d.project;
+  const looped = tasksInLoops(p);
+  const down = new Set<Id>();
+  const stack = [...seeds];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (down.has(id) || !d.tasks[id]) continue;
+    down.add(id);
+    stack.push(...descendantsOf(p, id), ...influenced(p, id));
+  }
+  if (!down.size) return {};
+  for (const id of down) {
+    if (looped.has(id) || hasChildren(p, id)) continue;
+    const t = d.task(id);
+    if (t.planned < t.start) d.updateTask(id, { start: t.planned, planned: t.planned });
+  }
+  return enforce(d, down);
 }
 
 /** Tasks whose change can ripple back to themselves (dependency loops). */

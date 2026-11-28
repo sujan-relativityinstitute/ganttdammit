@@ -13,7 +13,11 @@ export default function App() {
   const [zoom, setZoom] = useState<ZoomLevel>("day");
   const [zoomValue, setZoomValue] = useState(50); // timeline column width, 0..100 within the level
   const [error, setError] = useState<string | null>(null);
-  const [hierarchy, setHierarchy] = useState<ChartApi | null>(null);
+  const [chartApi, setChartApi] = useState<ChartApi | null>(null);
+  const [history, setHistory] = useState({ canUndo: false, canRedo: false });
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  const undoKey = isMac ? "⌘Z" : "Ctrl+Z";
+  const redoKey = isMac ? "⇧⌘Z" : "Ctrl+Y";
 
   const report = useCallback((e: unknown) => {
     console.error(e);
@@ -110,23 +114,25 @@ export default function App() {
         <button onClick={onNew}>New</button>
         <button onClick={onDelete} disabled={!current}>Delete</button>
         <span className="sep" />
-        {/* onMouseDown preventDefault keeps focus (and an open name field) in the tasklist */}
         <button
-          title="Move the selected task out one level (Shift+Tab)"
-          disabled={!hierarchy}
+          title={`Undo (${undoKey})`}
+          aria-label="Undo"
+          disabled={!history.canUndo}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => hierarchy?.outdent()}
+          onClick={() => chartApi?.undo()}
         >
-          ⇤ Outdent
+          ↶ Undo
         </button>
         <button
-          title="Make the selected task a subtask of the one above (Tab)"
-          disabled={!hierarchy}
+          title={`Redo (${redoKey})`}
+          aria-label="Redo"
+          disabled={!history.canRedo}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => hierarchy?.indent()}
+          onClick={() => chartApi?.redo()}
         >
-          Indent ⇥
+          Redo ↷
         </button>
+        <span className="sep" />
         <span className="sep" />
         <button onClick={onImport}>Import…</button>
         <button onClick={onExport} disabled={!current}>Export…</button>
@@ -169,7 +175,8 @@ export default function App() {
             zoomLevel={zoom}
             zoomValue={zoomValue}
             onError={report}
-            onReady={setHierarchy}
+            onReady={setChartApi}
+            onHistory={setHistory}
           />
         ) : (
           <p className="loading">Loading…</p>

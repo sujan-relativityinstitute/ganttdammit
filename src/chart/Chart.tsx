@@ -47,6 +47,8 @@ export type { ZoomLevel } from "./scale";
 export interface ChartApi {
   indent(): void;
   outdent(): void;
+  undo(): void;
+  redo(): void;
 }
 
 interface Props {
@@ -56,6 +58,8 @@ interface Props {
   zoomValue: number;
   onError: (e: unknown) => void;
   onReady?: (api: ChartApi | null) => void;
+  /** Called whenever Undo / Redo become (un)available, for the toolbar buttons. */
+  onHistory?: (h: { canUndo: boolean; canRedo: boolean }) => void;
 }
 
 const ROW_H = 36;
@@ -75,7 +79,7 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady, onHistory }: Props) {
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -90,7 +94,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
     [toast], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const proj = useProject(store, projectId, onError, onLoop);
-  const { project, act } = proj;
+  const { project, act, canUndo, canRedo } = proj;
 
   /** Run an op; show its error, if any, as a toast. */
   const run = useCallback(
@@ -166,7 +170,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
 
   // ---- toolbar API + dev handle ---------------------------------------------------
   const target = () => editing?.id ?? selected;
-  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {} });
+  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {} });
   apiRef.current.indent = () => {
     const id = target();
     if (id) run((d) => indent(d, id));
@@ -175,6 +179,39 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
     const id = target();
     if (id) run((d) => outdent(d, id));
   };
+  apiRef.current.undo = () => {
+    if (editing) commit(false);
+    proj.undo();
+  };
+  apiRef.current.redo = () => {
+    if (editing) commit(false);
+    proj.redo();
+  };
+  useEffect(() => onHistory?.({ canUndo, canRedo }), [canUndo, canRedo, onHistory]);
+
+  // Undo/redo can remove the task being edited or selected.
+  useEffect(() => {
+    if (!project) return;
+    if (editing && !project.tasks[editing.id]) setEditing(null);
+    if (selected && !project.tasks[selected]) setSelected(null);
+  }, [project]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y). Inside a text field the
+  // browser's own text undo applies instead.
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      const mod = ev.metaKey || ev.ctrlKey;
+      const k = ev.key.toLowerCase();
+      if (!mod || ev.altKey || (k !== "z" && k !== "y")) return;
+      const t = ev.target as HTMLElement | null;
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      ev.preventDefault();
+      if (k === "y" || ev.shiftKey) apiRef.current.redo();
+      else apiRef.current.undo();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     onReady?.(apiRef.current);
     return () => onReady?.(null);
@@ -224,15 +261,21 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
         setInvalid(problem);
         return;
       }
-      let next: Id | null = null;
-      act((d) => {
-        if (!d.tasks[e.id]) return;
-        if (draft.trim()) applyEntry(d, e.id, problem ? { ...parsed, error: problem } : parsed);
-        // A chained row with no start typed follows the previous task.
-        if (e.chainPrev && !parsed.start && d.tasks[e.chainPrev] && !isAncestor(d.project, e.chainPrev, e.id))
-          addLink(d, e.chainPrev, e.id, FS);
-        if (viaEnter && e.fresh) next = createBelow(d, e.id, spanOf(d.project, e.id).end);
-      });
+      // Naming a task you just added is part of the same undo step as adding it.
+      act(
+        (d) => {
+          if (!d.tasks[e.id]) return;
+          if (draft.trim()) applyEntry(d, e.id, problem ? { ...parsed, error: problem } : parsed);
+          // A chained row with no start typed follows the previous task.
+          if (e.chainPrev && !parsed.start && d.tasks[e.chainPrev] && !isAncestor(d.project, e.chainPrev, e.id))
+            addLink(d, e.chainPrev, e.id, FS);
+        },
+        { merge: e.fresh },
+      );
+      const next =
+        viaEnter && e.fresh && proj.current()?.tasks[e.id]
+          ? act((d) => createBelow(d, e.id, spanOf(d.project, e.id).end))
+          : null;
       if (next) startEdit(next, "name", { fresh: true, chainPrev: e.id });
       else setEditing(null);
     },
@@ -243,7 +286,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
     const e = editing;
     if (!e) return;
     setEditing(null);
-    if (e.fresh) act((d) => deleteTask(d, e.id));
+    // Folds into the step that added it, so nothing is left to undo.
+    if (e.fresh) act((d) => deleteTask(d, e.id), { merge: true });
   }, [editing, act]);
 
   // Clicking anywhere outside the field commits it.
@@ -519,7 +563,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
                       className="gd-caret"
                       aria-label={t.isOpen ? "Collapse" : "Expand"}
                       onPointerDown={(ev) => ev.stopPropagation()}
-                      onClick={() => act((d) => setOpen(d, t.id, !t.isOpen))}
+                      onClick={() => act((d) => setOpen(d, t.id, !t.isOpen), { history: false })}
                     >
                       {t.isOpen ? "▾" : "▸"}
                     </button>
@@ -607,6 +651,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
               >
+                {isSummary && <span className="gd-bracket" />}
                 <span className="gd-bar-text">{t.text}</span>
                 {!isSummary && (
                   <>
@@ -665,6 +710,23 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onError, onReady
   );
 }
 
+/** Corner radius of link elbows: the same as the bars' (--bar-radius in chart.css). */
+const LINK_RADIUS = 6;
+
+/** SVG path through axis-aligned points, with each corner rounded (radius shrinks to fit short legs). */
+function rounded(pts: [number, number][], r = LINK_RADIUS): string {
+  let d = `M ${pts[0][0]} ${pts[0][1]}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [px, py] = pts[i - 1], [x, y] = pts[i], [nx, ny] = pts[i + 1];
+    const k = Math.min(r, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2);
+    const ax = x - Math.sign(x - px) * k, ay = y - Math.sign(y - py) * k;
+    const bx = x + Math.sign(nx - x) * k, by = y + Math.sign(ny - y) * k;
+    d += ` L ${ax} ${ay} Q ${x} ${y} ${bx} ${by}`;
+  }
+  const [lx, ly] = pts[pts.length - 1];
+  return `${d} L ${lx} ${ly}`;
+}
+
 type Box = { left: number; right: number; top: number; bottom: number; mid: number; width: number };
 
 /**
@@ -680,7 +742,7 @@ function linkPath(type: LinkType, s: Box, t: Box): { d: string; head: string } {
     const tip = down ? t.top : t.bottom;
     const shaft = down ? tip - ARROW : tip + ARROW;
     return {
-      d: `M ${x1} ${y1} H ${xd} V ${shaft}`,
+      d: rounded([[x1, y1], [xd, y1], [xd, shaft]]),
       head: `${xd - 5},${shaft} ${xd + 5},${shaft} ${xd},${tip}`,
     };
   }
@@ -691,7 +753,7 @@ function linkPath(type: LinkType, s: Box, t: Box): { d: string; head: string } {
   const tipX = toX;
   const shaftX = intoLeft ? tipX - ARROW : tipX + ARROW;
   return {
-    d: `M ${fromX} ${s.mid} H ${out} V ${t.mid} H ${shaftX}`,
+    d: rounded([[fromX, s.mid], [out, s.mid], [out, t.mid], [shaftX, t.mid]]),
     head: `${shaftX},${t.mid - 5} ${shaftX},${t.mid + 5} ${tipX},${t.mid}`,
   };
 }

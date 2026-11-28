@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { openStore, type Project, type ProjectStore } from "./data";
 import { openBundleFromFile, saveBundleToFile } from "./data/files";
-import { GanttChart, type ZoomLevel } from "./gantt/GanttChart";
+import { GanttChart, type HierarchyApi, type ZoomLevel } from "./gantt/GanttChart";
 import { columnWidth } from "./gantt/timelineZoom";
 import { confirmDialog } from "./confirm";
 import "./App.css";
@@ -13,6 +13,7 @@ export default function App() {
   const [zoom, setZoom] = useState<ZoomLevel>("day");
   const [zoomValue, setZoomValue] = useState(50); // timeline column width, 0..100 within the level
   const [error, setError] = useState<string | null>(null);
+  const [hierarchy, setHierarchy] = useState<HierarchyApi | null>(null);
 
   const report = useCallback((e: unknown) => {
     console.error(e);
@@ -109,6 +110,24 @@ export default function App() {
         <button onClick={onNew}>New</button>
         <button onClick={onDelete} disabled={!current}>Delete</button>
         <span className="sep" />
+        {/* onMouseDown preventDefault keeps focus (and an open name field) in the tasklist */}
+        <button
+          title="Move the selected task out one level (Shift+Tab)"
+          disabled={!hierarchy}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => hierarchy?.outdent()}
+        >
+          ⇤ Outdent
+        </button>
+        <button
+          title="Make the selected task a subtask of the one above (Tab)"
+          disabled={!hierarchy}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => hierarchy?.indent()}
+        >
+          Indent ⇥
+        </button>
+        <span className="sep" />
         <button onClick={onImport}>Import…</button>
         <button onClick={onExport} disabled={!current}>Export…</button>
         <span className="spacer" />
@@ -149,6 +168,7 @@ export default function App() {
             zoomLevel={zoom}
             zoomValue={zoomValue}
             onError={report}
+            onReady={setHierarchy}
           />
         ) : (
           <p className="loading">Loading…</p>

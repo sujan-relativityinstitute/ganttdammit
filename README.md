@@ -1,6 +1,8 @@
 # GanttDammit
 
-Cross-platform Gantt chart app: **Tauri 2** (desktop shell) + **React/TypeScript** + **dhtmlx-gantt** (MIT Community Edition) + local **SQLite**.
+Gantt chart app in the browser: **React/TypeScript** + **dhtmlx-gantt** (MIT Community Edition). Projects are saved in the browser.
+
+> **Browser-first (since 2026-11-27).** Development and testing happen in the browser. The Tauri desktop shell (`src-tauri/`, SQLite storage) is kept in the repo but is dormant: it isn't developed or tested.
 
 **Goal: a first-draft Gantt in the fewest clicks and keystrokes possible**, fine-tuned afterwards. v1 is single-user and local-first. The schema and data layer are built so multi-user can be added later without a rewrite (see [Roadmap](#roadmap)).
 
@@ -11,7 +13,7 @@ Cross-platform Gantt chart app: **Tauri 2** (desktop shell) + **React/TypeScript
 
 ## Quick entry
 
-- **+** in the tasklist header adds a task, and **+** on a row adds a subtask. No dialog: a blank field opens with the cursor ready.
+- **+** in the tasklist header adds a top-level task, and **+** on a row adds a subtask under that row. No dialog: a blank field opens with the cursor ready.
 - Type a name. Optionally put `[start, end]` or `[start, days]` anywhere in it:
   - `Design review [11/20, 11/24]` covers Nov 20 to 24, inclusive (5 days)
   - `Build [20 Nov; 7]` starts Nov 20 and runs 7 days
@@ -24,33 +26,30 @@ Cross-platform Gantt chart app: **Tauri 2** (desktop shell) + **React/TypeScript
 - An unreadable bracket turns the field red, and Enter is blocked until it's fixed. Hover over the field to see why.
 - **Escape** on a just-added task removes it. On an existing task, Escape cancels the edit.
 - **Double-click** a task (row or bar) to edit it the same way. Unnamed tasks open blank.
+- **Super-tasks and subtasks.** **Tab** makes the selected task a subtask of the task above it, and **Shift+Tab** moves it out one level. Both also work while you're typing a name, so you can build an outline from the keyboard. The **⇤ Outdent / Indent ⇥** toolbar buttons do the same, and you can drag rows in the tasklist.
+- A task with subtasks becomes a summary: its bar (green) spans its subtasks automatically. When its last subtask leaves, it goes back to a normal task with its own dates. No dependency link is kept between a task and its own parent.
+- Finish-to-start dependencies are drawn as a ┐: out of the end of a bar, then down onto the next bar, just inside its left edge.
+- The tasklist shows task names only. Dates and durations are on the timeline.
 - The Day/Week/Month buttons pick the timeline scale. The slider under them sets the zoom within that scale.
 
 Parser rules and examples are in `src/entry/parseEntry.ts`, with tests in `parseEntry.test.ts` (`npm test`).
 
-## Prerequisites
+## Run it
 
-- Node.js LTS
-- Rust (stable) via [rustup](https://rustup.rs)
-- macOS: Xcode Command Line Tools · Windows: WebView2 + MSVC build tools · Linux: `libwebkit2gtk-4.1-dev` and friends. Details: <https://tauri.app/start/prerequisites/>
-
-## Develop
+Prerequisite: Node.js LTS.
 
 ```sh
 npm install
-npm run tauri dev   # desktop app, data in SQLite
-npm run dev         # UI only in a browser at http://localhost:1420, data in localStorage
+npm run dev     # then open http://localhost:1420. It reloads by itself as code changes.
+npm test        # parser unit tests
 ```
 
-The SQLite file lives in the OS app-config dir, e.g. `~/Library/Application Support/com.ganttdammit.app/ganttdammit.db` on macOS.
+Projects are stored in the browser's local storage for `localhost:1420`. Clearing site data for it deletes them, so use **Export…** to keep a `.gantt.json` backup. **Import…** loads one back as a new project.
 
-## Build installers
+<details><summary>Dormant desktop build (Tauri)</summary>
 
-```sh
-npm run tauri build
-```
-
-Or push a tag (`git tag v0.1.0 && git push --tags`), and `.github/workflows/release.yml` builds macOS (arm64 + x64), Windows, and Linux installers into a draft GitHub Release.
+Needs Rust via rustup, plus `npm run tauri dev` / `npm run tauri build`. It stores data in SQLite under the OS app-config dir, separately from the browser. It isn't kept up to date.
+</details>
 
 ## Layout
 
@@ -59,6 +58,8 @@ src/
   App.tsx                 toolbar: project picker, rename, new/delete, import/export, zoom
   gantt/GanttChart.tsx    owns the dhtmlx instance; DataProcessor → ProjectStore
   gantt/quickEntry.ts     "+" without a dialog, inline name/date field, double-click to edit
+  gantt/hierarchy.ts      indent/outdent (Tab/Shift+Tab), summary tasks
+  gantt/elbowLinks.ts     ┐-shaped finish-to-start links (SVG overlay)
   gantt/timelineZoom.ts   Day/Week/Month scales + slider column width
   entry/parseEntry.ts     the [start, end|days] parser
   gantt/mapping.ts        gantt objects <-> DB rows

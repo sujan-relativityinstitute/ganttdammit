@@ -12,10 +12,12 @@ import {
   rowToGanttTask,
 } from "./mapping";
 import { installQuickEntry } from "./quickEntry";
+import { installHierarchy, type HierarchyApi } from "./hierarchy";
 import { installElbowLinks } from "./elbowLinks";
 import { applyTimelineZoom, type ZoomLevel, type ZoomValue } from "./timelineZoom";
 
 export type { ZoomLevel, ZoomValue } from "./timelineZoom";
+export type { HierarchyApi } from "./hierarchy";
 
 interface Props {
   store: ProjectStore;
@@ -23,6 +25,8 @@ interface Props {
   zoomLevel: ZoomLevel;
   zoomValue: ZoomValue;
   onError: (e: unknown) => void;
+  /** Receives indent/outdent controls for the toolbar once the chart exists. */
+  onReady?: (api: HierarchyApi | null) => void;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,12 +39,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Every edit (add, rename, drag, resize, link, delete) goes through the
  * DataProcessor to the ProjectStore and is persisted immediately.
  */
-export function GanttChart({ store, projectId, zoomLevel, zoomValue, onError }: Props) {
+export function GanttChart({ store, projectId, zoomLevel, zoomValue, onError, onReady }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const ganttRef = useRef<GanttStatic | null>(null);
   const projectIdRef = useRef(projectId);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   const [ready, setReady] = useState(false);
 
   // ---- create the instance once ------------------------------------------
@@ -58,14 +64,14 @@ export function GanttChart({ store, projectId, zoomLevel, zoomValue, onError }: 
     gantt.config.columns = [
       { name: "text", label: "Task", tree: true, width: "*", resize: true,
         template: (t: any) => escapeHTML(String(t.text ?? "")) },
-      { name: "start_date", label: "Start", align: "center", width: 100 },
-      { name: "duration", label: "Days", align: "center", width: 50 },
       { name: "add", label: "", width: 44 },
     ];
     // Templates are raw HTML — never let task names inject markup.
     gantt.templates.task_text = (_s, _e, t) => escapeHTML(String(t.text ?? ""));
 
-    installQuickEntry(gantt);
+    gantt.config.grid_width = 300;
+    const hierarchy = installHierarchy(gantt);
+    installQuickEntry(gantt, hierarchy);
 
     // Tasks arrive with UUIDs already (quickEntry assigns them). Links, and
     // anything else gantt creates itself, get a temp id we swap for a UUID.
@@ -126,8 +132,10 @@ export function GanttChart({ store, projectId, zoomLevel, zoomValue, onError }: 
     installElbowLinks(gantt); // link layers only exist once the timeline is initialised
     if (import.meta.env.DEV) (window as any).__gantt = gantt; // devtools/e2e handle
     setReady(true);
+    onReadyRef.current?.(hierarchy);
 
     return () => {
+      onReadyRef.current?.(null);
       setReady(false);
       ganttRef.current = null;
       gantt.destructor();

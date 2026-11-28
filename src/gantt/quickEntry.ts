@@ -1,6 +1,7 @@
 import type { GanttStatic } from "dhtmlx-gantt";
 import { newId } from "../data";
 import { daysBetween, parseEntry, startOfDay, type ParsedEntry } from "../entry/parseEntry";
+import { isAncestor, type HierarchyApi } from "./hierarchy";
 
 /** Name given to tasks the user hasn't named yet. Double-click re-opens them blank. */
 export const DEFAULT_TASK_NAME = "Task name";
@@ -22,9 +23,11 @@ const COLUMN = "text";
  * - Escape on a just-created, still-untouched task removes it (this is how the
  *   chain ends); otherwise it cancels.
  * - Double-click a task (tasklist row or timeline bar) to re-open the field.
+ * - Tab / Shift+Tab while typing makes the row a subtask of the row above / moves
+ *   it out a level, keeping the field open.
  * - Clicking elsewhere saves whatever was typed.
  */
-export function installQuickEntry(gantt: GanttStatic) {
+export function installQuickEntry(gantt: GanttStatic, hierarchy: HierarchyApi) {
   // gantt.ext.inlineEditors is replaced by a per-grid object during gantt.init(),
   // so always look it up at call time. (setMapping before init is fine: the
   // mapping holder is shared with the per-grid object.)
@@ -35,6 +38,7 @@ export function installQuickEntry(gantt: GanttStatic) {
   let editAfterAdd: string | number | null = null;
   // Chained row -> the task it follows. Set when Enter opens the next row.
   const chainPrev = new Map<string | number, string | number>();
+  let movingRow = false; // true while Tab/Shift+Tab is moving the edited row
   let nextChainFrom: string | number | null = null;
 
   // ---- creation: skip the lightbox, apply our defaults, then open the field --
@@ -83,6 +87,7 @@ export function installQuickEntry(gantt: GanttStatic) {
     chainPrev.delete(id);
     if (typedStart || prevId === undefined) return;
     if (!gantt.isTaskExists(id) || !gantt.isTaskExists(prevId)) return;
+    if (isAncestor(gantt, prevId, id)) return; // Tab made the previous task this row's parent
     const exists = gantt.getTask(id).$target?.some((l: any) => gantt.getLink(l).source == prevId);
     if (!exists)
       gantt.addLink({ id: newId(), source: prevId, target: id, type: gantt.config.links.finish_to_start });
@@ -90,6 +95,15 @@ export function installQuickEntry(gantt: GanttStatic) {
 
   // ---- the editor type -------------------------------------------------------
   const inputOf = (node: HTMLElement) => node.querySelector("input") as HTMLInputElement;
+
+  /** Line the field up with the row's tree indentation instead of covering it. */
+  const alignToTree = (node: HTMLElement, id: string | number) => {
+    const wrap = node.querySelector(".quick-entry") as HTMLElement | null;
+    const content = gantt.getTaskRowNode(id)?.querySelector(".gantt_tree_content") as HTMLElement | null;
+    if (!wrap || !content) return;
+    const offset = content.getBoundingClientRect().left - node.getBoundingClientRect().left;
+    wrap.style.paddingLeft = `${Math.max(4, offset - 7)}px`;
+  };
 
   const validate = (p: ParsedEntry, id: string | number): string | null => {
     if (p.error) return p.error;
@@ -121,6 +135,7 @@ export function installQuickEntry(gantt: GanttStatic) {
         "</div>";
       const input = inputOf(placeholder);
       input.addEventListener("input", () => input.classList.remove("invalid"));
+      alignToTree(placeholder, _id);
     },
     hide() {},
     set_value(task: any, _id: any, _column: any, node: HTMLElement) {
@@ -197,6 +212,37 @@ export function installQuickEntry(gantt: GanttStatic) {
             nextChainFrom = id;
             gantt.createTask({}, gantt.getParent(id) as any, gantt.getTaskIndex(id) + 1);
           }
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          const id = ed.getState().id;
+          const typed = input.value;
+          const caret = input.selectionStart ?? typed.length;
+          // The move re-renders the tasklist, which briefly takes focus from the
+          // field; don't treat that as "clicked away".
+          movingRow = true;
+          const moved = e.shiftKey ? hierarchy.outdent(id) : hierarchy.indent(id);
+          if (!moved) movingRow = false;
+          if (!moved) return;
+          requestAnimationFrame(() => {
+            movingRow = false;
+            if (ed.isVisible() && ed.getState().placeholder === node) {
+              ed.updatePosition?.();
+              alignToTree(node, id);
+              input.focus();
+              return;
+            }
+            // The move re-rendered the tasklist (e.g. the parent became a summary
+            // with new dates) and dropped the field: reopen it with the typed text.
+            editors().startEdit(id, COLUMN);
+            setTimeout(() => {
+              const st = editors().getState() as any;
+              if (st.id != id || !st.placeholder) return;
+              const again = inputOf(st.placeholder);
+              again.value = typed;
+              again.focus();
+              again.setSelectionRange(caret, caret);
+            });
+          });
         } else if (e.key === "Escape") {
           e.preventDefault();
           const id = ed.getState().id;
@@ -210,7 +256,9 @@ export function installQuickEntry(gantt: GanttStatic) {
       };
       // focus leaving for anywhere else (toolbar, another app) commits too
       input.addEventListener("blur", () => {
+        if (movingRow) return; // focus lost to a Tab re-render, not to a click elsewhere
         setTimeout(() => {
+          if (document.activeElement === input) return; // focus came back
           if (ed.isVisible() && ed.getState().placeholder === node) commit(ed);
         });
       });

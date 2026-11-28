@@ -13,6 +13,7 @@ import {
 } from "./mapping";
 import { installQuickEntry } from "./quickEntry";
 import { installHierarchy, type HierarchyApi } from "./hierarchy";
+import { rowActionsColumn } from "./rowActions";
 import { installElbowLinks } from "./elbowLinks";
 import { applyTimelineZoom, type ZoomLevel, type ZoomValue } from "./timelineZoom";
 
@@ -61,17 +62,21 @@ export function GanttChart({ store, projectId, zoomLevel, zoomValue, onError, on
     // Grow the timeline's date range when a task is added/moved outside it;
     // otherwise e.g. "[11/20, 5]" typed today produces an invisible bar.
     gantt.config.fit_tasks = true;
+    // Templates are raw HTML — never let task names (or owners) inject markup.
     gantt.config.columns = [
       { name: "text", label: "Task", tree: true, width: "*", resize: true,
-        template: (t: any) => escapeHTML(String(t.text ?? "")) },
-      { name: "add", label: "", width: 44 },
+        template: (t: any) =>
+          escapeHTML(String(t.text ?? "")) +
+          (t.owner ? `<span class="gd-owner" title="Owner">${escapeHTML(String(t.owner))}</span>` : "") },
     ];
-    // Templates are raw HTML — never let task names inject markup.
     gantt.templates.task_text = (_s, _e, t) => escapeHTML(String(t.text ?? ""));
 
     gantt.config.grid_width = 300;
     const hierarchy = installHierarchy(gantt);
-    installQuickEntry(gantt, hierarchy);
+    const entry = installQuickEntry(gantt, hierarchy);
+    gantt.config.columns.push(rowActionsColumn(gantt, hierarchy, entry) as any);
+    // the row menu is a bit shorter than a row
+    containerRef.current!.style.setProperty("--gd-row-h", `${gantt.config.row_height}px`);
 
     // Tasks arrive with UUIDs already (quickEntry assigns them). Links, and
     // anything else gantt creates itself, get a temp id we swap for a UUID.
@@ -93,6 +98,7 @@ export function GanttChart({ store, projectId, zoomLevel, zoomValue, onError, on
           projectId: projectIdRef.current,
           parentId: isRoot(data.parent) ? null : real(data.parent),
           sortOrder: gantt.isTaskExists(id) ? gantt.getTaskIndex(id) : 0,
+          isOpen: gantt.isTaskExists(id) ? !!gantt.getTask(id).$open : undefined,
         }),
       );
       return claimed.swapped ? { tid: claimed.id } : undefined;
@@ -122,6 +128,10 @@ export function GanttChart({ store, projectId, zoomLevel, zoomValue, onError, on
       }
     });
 
+    // Remember expanded/collapsed parents.
+    gantt.attachEvent("onTaskOpened", (id: string | number) => gantt.updateTask(id));
+    gantt.attachEvent("onTaskClosed", (id: string | number) => gantt.updateTask(id));
+
     // After a drag-reorder in the tasklist, re-save siblings so every sort_order is right.
     gantt.attachEvent("onRowDragEnd", (id: string | number) => {
       const parent = gantt.getParent(id);
@@ -138,6 +148,7 @@ export function GanttChart({ store, projectId, zoomLevel, zoomValue, onError, on
       onReadyRef.current?.(null);
       setReady(false);
       ganttRef.current = null;
+      hierarchy.dispose();
       gantt.destructor();
     };
   }, [store]);

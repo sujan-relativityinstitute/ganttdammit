@@ -72,15 +72,15 @@ export class SqliteStore implements ProjectStore {
     const now = nowIso();
     await this.db.execute(
       `INSERT INTO tasks (id, project_id, parent_id, text, type, start_date,
-                          duration, progress, sort_order, is_open, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+                          duration, progress, sort_order, is_open, owner, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $11, $11)
        ON CONFLICT(id) DO UPDATE SET
          parent_id = excluded.parent_id, text = excluded.text, type = excluded.type,
          start_date = excluded.start_date, duration = excluded.duration,
          progress = excluded.progress, sort_order = excluded.sort_order,
-         is_open = excluded.is_open, updated_at = excluded.updated_at`,
+         is_open = excluded.is_open, owner = excluded.owner, updated_at = excluded.updated_at`,
       [t.id, t.project_id, t.parent_id, t.text, t.type, t.start_date,
-       t.duration, t.progress, t.sort_order, t.is_open ? 1 : 0, now],
+       t.duration, t.progress, t.sort_order, t.is_open ? 1 : 0, now, t.owner],
     );
     await this.touchProject(t.project_id, now);
   }

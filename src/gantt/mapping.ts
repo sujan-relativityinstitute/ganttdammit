@@ -16,6 +16,7 @@ export function rowToGanttTask(t: TaskRow): Task {
     progress: t.progress,
     parent: t.parent_id ?? ROOT,
     open: t.is_open,
+    owner: t.owner ?? null,
   } as Task;
 }
 
@@ -40,7 +41,7 @@ function toDateString(gantt: GanttStatic, v: unknown): string {
 export function ganttTaskToRow(
   gantt: GanttStatic,
   data: Record<string, any>,
-  ids: { id: string; projectId: string; parentId: string | null; sortOrder: number },
+  ids: { id: string; projectId: string; parentId: string | null; sortOrder: number; isOpen?: boolean },
 ): TaskInput {
   return {
     id: ids.id,
@@ -52,7 +53,9 @@ export function ganttTaskToRow(
     duration: Number(data.duration) || 0,
     progress: Number(data.progress) || 0,
     sort_order: ids.sortOrder,
-    is_open: data.open === true || data.open === "true" || data.open === 1,
+    // gantt tracks expanded/collapsed in $open; `open` is only the initial value
+    is_open: ids.isOpen ?? (data.open === true || data.open === "true" || data.open === 1),
+    owner: typeof data.owner === "string" && data.owner.trim() ? data.owner.trim() : null,
   };
 }
 

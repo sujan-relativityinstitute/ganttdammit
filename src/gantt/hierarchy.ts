@@ -28,7 +28,7 @@ export interface HierarchyApi {
  *   its subtasks automatically. When its last subtask leaves, it turns back
  *   into a normal task, keeping the dates it had.
  */
-export function installHierarchy(gantt: GanttStatic): HierarchyApi {
+export function installHierarchy(gantt: GanttStatic): HierarchyApi & { dispose(): void } {
   const root = () => gantt.config.root_id as Id;
   const isRoot = (id: Id) => id == null || id == root();
 
@@ -144,7 +144,11 @@ export function installHierarchy(gantt: GanttStatic): HierarchyApi {
     else api.indent();
   };
   document.addEventListener("keydown", onKey, true);
-  gantt.attachEvent("onDestroy", () => document.removeEventListener("keydown", onKey, true));
 
-  return api;
+  return {
+    ...api,
+    // Explicit cleanup (called from the component's unmount): without it, every
+    // remount (dev hot-reload, StrictMode) would leave a stale Tab listener behind.
+    dispose: () => document.removeEventListener("keydown", onKey, true),
+  };
 }

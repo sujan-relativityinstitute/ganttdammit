@@ -12,7 +12,8 @@ const COLUMN = "text";
 /**
  * Click-light task entry for the tasklist:
  *
- * - "+" adds a task immediately (no lightbox) named "Task name", starting today,
+ * - "+" (tasklist header: at the end; a row's menu: right below that row, same
+ *   level) adds a task immediately (no lightbox) named "Task name", starting today,
  *   5 days long, and opens a blank inline field with a "Task name..." placeholder.
  * - Type a name, optionally with [start, end|days] anywhere in it (see parseEntry).
  *   Enter saves; Enter on an empty field keeps the defaults.
@@ -26,8 +27,21 @@ const COLUMN = "text";
  * - Tab / Shift+Tab while typing makes the row a subtask of the row above / moves
  *   it out a level, keeping the field open.
  * - Clicking elsewhere saves whatever was typed.
+ * - The same field doubles as the owner field (editOwner): placeholder
+ *   "Owner...", Enter saves, an empty value clears the owner.
  */
-export function installQuickEntry(gantt: GanttStatic, hierarchy: HierarchyApi) {
+export interface QuickEntryApi {
+  /** New task right below `id`, same level, field open. */
+  addBelow(id: string | number): void;
+  /** New top-level task at the end, field open. */
+  addAtEnd(): void;
+  /** Open the inline field on `id` to set its owner. */
+  editOwner(id: string | number): void;
+  /** Close the field without saving if it's open on `id` (e.g. before deleting it). */
+  closeField(id: string | number): void;
+}
+
+export function installQuickEntry(gantt: GanttStatic, hierarchy: HierarchyApi): QuickEntryApi {
   // gantt.ext.inlineEditors is replaced by a per-grid object during gantt.init(),
   // so always look it up at call time. (setMapping before init is fine: the
   // mapping holder is shared with the per-grid object.)
@@ -40,6 +54,8 @@ export function installQuickEntry(gantt: GanttStatic, hierarchy: HierarchyApi) {
   const chainPrev = new Map<string | number, string | number>();
   let movingRow = false; // true while Tab/Shift+Tab is moving the edited row
   let nextChainFrom: string | number | null = null;
+  // What the open field edits. Reset to "name" whenever the field closes.
+  let mode: "name" | "owner" = "name";
 
   // ---- creation: skip the lightbox, apply our defaults, then open the field --
   gantt.config.details_on_create = false;
@@ -73,6 +89,7 @@ export function installQuickEntry(gantt: GanttStatic, hierarchy: HierarchyApi) {
   // Every path that would open the lightbox (double-click on a row or bar,
   // Enter via keyboard navigation) opens the inline field instead.
   gantt.attachEvent("onBeforeLightbox", (id: string | number) => {
+    mode = "name";
     editors().startEdit(id, COLUMN);
     return false;
   });
@@ -129,29 +146,42 @@ export function installQuickEntry(gantt: GanttStatic, hierarchy: HierarchyApi) {
   (gantt.config.editor_types as any)[EDITOR] = {
     show(_id: any, _column: any, _config: any, placeholder: HTMLElement) {
       placeholder.innerHTML =
-        "<div role='cell' class='quick-entry'>" +
-        "<input type='text' placeholder='Task name...' autocomplete='off' spellcheck='false' " +
-        "title='Add dates with [start, end] or [start, days], e.g. [11/20, 5]'>" +
-        "</div>";
+        mode === "owner"
+          ? "<div role='cell' class='quick-entry owner'>" +
+            "<input type='text' placeholder='Owner...' autocomplete='off' spellcheck='false' " +
+            "title='Who owns this task? Enter saves; leave empty to clear.'>" +
+            "</div>"
+          : "<div role='cell' class='quick-entry'>" +
+            "<input type='text' placeholder='Task name...' autocomplete='off' spellcheck='false' " +
+            "title='Add dates with [start, end] or [start, days], e.g. [11/20, 5]'>" +
+            "</div>";
       const input = inputOf(placeholder);
       input.addEventListener("input", () => input.classList.remove("invalid"));
       alignToTree(placeholder, _id);
     },
     hide() {},
     set_value(task: any, _id: any, _column: any, node: HTMLElement) {
-      inputOf(node).value = task.text === DEFAULT_TASK_NAME ? "" : (task.text ?? "");
+      inputOf(node).value =
+        mode === "owner" ? (task.owner ?? "") : task.text === DEFAULT_TASK_NAME ? "" : (task.text ?? "");
     },
     get_value(_id: any, _column: any, node: HTMLElement) {
       return inputOf(node).value;
     },
     is_changed(task: any, _id: any, _column: any, node: HTMLElement) {
       const v = inputOf(node).value.trim();
+      if (mode === "owner") return v !== (task.owner ?? "");
       return v !== "" && v !== task.text;
     },
     is_valid() {
       return true; // partial input is still applied on blur; Enter is gated in the keymap
     },
     save(id: string | number, _column: any, node: HTMLElement) {
+      if (mode === "owner") {
+        const task = gantt.getTask(id);
+        task.owner = inputOf(node).value.trim() || null;
+        gantt.updateTask(id);
+        return;
+      }
       fresh.delete(id);
       apply(id, parseEntry(inputOf(node).value));
     },
@@ -173,6 +203,10 @@ export function installQuickEntry(gantt: GanttStatic, hierarchy: HierarchyApi) {
   const commit = (ed: any): string | number | null => {
     if (!ed.isVisible()) return null;
     const { id, placeholder } = ed.getState();
+    if (mode === "owner") {
+      ed.save();
+      return id;
+    }
     const typedStart = !!parseEntry(inputOf(placeholder).value).start;
     fresh.delete(id); // committed (an empty field keeps the defaults)
     ed.save();
@@ -195,6 +229,18 @@ export function installQuickEntry(gantt: GanttStatic, hierarchy: HierarchyApi) {
     onShow(ed: any, node: HTMLElement) {
       const input = inputOf(node);
       node.onkeydown = (e: KeyboardEvent) => {
+        if (mode === "owner") {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit(ed);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            ed.hide();
+          } else if (e.key === "Tab") {
+            e.preventDefault(); // indenting from the owner field would be surprising
+          }
+          return;
+        }
         if (e.key === "Enter") {
           e.preventDefault();
           const id = ed.getState().id;
@@ -263,7 +309,41 @@ export function installQuickEntry(gantt: GanttStatic, hierarchy: HierarchyApi) {
         });
       });
     },
-    onHide() {},
+    onHide() {
+      mode = "name";
+    },
     destroy() {},
   } as any);
+
+  const openFresh = (parent: string | number, index?: number) => {
+    const ed = editors();
+    if (ed.isVisible()) commit(ed);
+    mode = "name";
+    gantt.createTask({}, parent as any, index);
+  };
+
+  return {
+    addBelow(id) {
+      if (!gantt.isTaskExists(id)) return;
+      openFresh(gantt.getParent(id), gantt.getTaskIndex(id) + 1);
+    },
+    addAtEnd() {
+      openFresh(gantt.config.root_id as string | number);
+    },
+    closeField(id) {
+      const ed = editors();
+      if (ed.isVisible() && (ed.getState() as any).id == id) {
+        fresh.delete(id);
+        chainPrev.delete(id);
+        ed.hide();
+      }
+    },
+    editOwner(id) {
+      if (!gantt.isTaskExists(id)) return;
+      const ed = editors();
+      if (ed.isVisible()) commit(ed);
+      mode = "owner";
+      ed.startEdit(id, COLUMN);
+    },
+  };
 }

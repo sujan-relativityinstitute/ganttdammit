@@ -76,6 +76,7 @@ export class LocalStorageStore implements ProjectStore {
     return {
       tasks: this.db.tasks
         .filter((t) => t.project_id === id)
+        .map((t) => ({ ...t, owner: t.owner ?? null })) // rows saved before owners existed
         .sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)),
       links: this.db.links.filter((l) => l.project_id === id),
     };

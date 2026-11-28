@@ -21,6 +21,8 @@ export interface TaskRow {
   progress: number;
   sort_order: number;
   is_open: boolean;
+  /** Who's responsible. Free text for now (a user id once multi-user exists). */
+  owner: string | null;
   created_at: string;
   updated_at: string;
 }

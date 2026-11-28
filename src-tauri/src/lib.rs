@@ -6,12 +6,20 @@ const DB_URL: &str = "sqlite:ganttdammit.db";
 
 /// Append-only: never edit a migration that has shipped; add a new one.
 fn migrations() -> Vec<Migration> {
-    vec![Migration {
-        version: 1,
-        description: "init: projects, tasks, task_links",
-        sql: include_str!("../migrations/0001_init.sql"),
-        kind: MigrationKind::Up,
-    }]
+    vec![
+        Migration {
+            version: 1,
+            description: "init: projects, tasks, task_links",
+            sql: include_str!("../migrations/0001_init.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "tasks.owner",
+            sql: include_str!("../migrations/0002_task_owner.sql"),
+            kind: MigrationKind::Up,
+        },
+    ]
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

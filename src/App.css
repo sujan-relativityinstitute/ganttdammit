@@ -87,3 +87,45 @@ html, body, #root { height: 100%; margin: 0; }
 .gd-link-line { fill: none; stroke: var(--gd-link-color); stroke-width: 2; }
 .gd-link-head { fill: var(--gd-link-color); pointer-events: all; cursor: pointer; }
 .gd-link:hover { --gd-link-color: var(--accent); }
+
+/* ---- tasklist row menu: "⋯" that slides out a small toolbar (gantt/rowActions.ts) ---- */
+/* The menu is wider than its cell, so it's positioned against the row (not the
+   cell, which clips): cell and wrapper stay position: static on purpose. */
+.gantt_cell[data-column-name="actions"] { position: static !important; overflow: visible !important; padding: 0 !important; }
+.gd-actions { position: static; height: 100%; display: flex; align-items: center; justify-content: center; }
+.gd-dots { display: inline-flex; padding: 4px; border-radius: 4px; color: var(--muted); cursor: pointer; }
+.gd-menu {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: calc(var(--gd-row-h, 36px) - 8px);
+  display: none;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  z-index: 5;
+}
+.gd-actions:hover .gd-menu, .gd-actions:focus-within .gd-menu { display: flex; }
+.gd-actions:hover .gd-dots { visibility: hidden; }
+.gd-menu button, .gd-head-add {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: calc(var(--gd-row-h, 36px) - 14px);
+  aspect-ratio: 1;
+  padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--fg); cursor: pointer;
+}
+.gd-menu button:hover, .gd-head-add:hover { background: var(--toolbar-bg); color: var(--accent); }
+.gd-head-add { height: 26px; color: var(--muted); }
+
+/* owner shown after the task name */
+.gd-owner {
+  margin-left: 8px; padding: 1px 6px;
+  font-size: 12px; color: var(--muted);
+  background: var(--toolbar-bg); border: 1px solid var(--border); border-radius: 10px;
+}
+.quick-entry.owner input::placeholder { font-style: italic; }

@@ -13,7 +13,8 @@ Gantt chart app in the browser: **React/TypeScript** + **dhtmlx-gantt** (MIT Com
 
 ## Quick entry
 
-- **+** in the tasklist header adds a top-level task, and **+** on a row adds a subtask under that row. No dialog: a blank field opens with the cursor ready.
+- **+** in the tasklist header adds a top-level task at the end. No dialog: a blank field opens with the cursor ready.
+- Each row ends in **⋯**. Hovering it shows a small toolbar, left to right: **×** (delete), **owner** (person icon), **outdent**, **indent**, and **+** (new task directly below, same level). × deletes a plain task immediately. A task with subtasks asks first, since there's no undo. Owner opens the same inline field with an "Owner..." placeholder. Enter saves it, an empty value clears it, and the owner appears as a small tag after the task name.
 - Type a name. Optionally put `[start, end]` or `[start, days]` anywhere in it:
   - `Design review [11/20, 11/24]` covers Nov 20 to 24, inclusive (5 days)
   - `Build [20 Nov; 7]` starts Nov 20 and runs 7 days
@@ -26,7 +27,7 @@ Gantt chart app in the browser: **React/TypeScript** + **dhtmlx-gantt** (MIT Com
 - An unreadable bracket turns the field red, and Enter is blocked until it's fixed. Hover over the field to see why.
 - **Escape** on a just-added task removes it. On an existing task, Escape cancels the edit.
 - **Double-click** a task (row or bar) to edit it the same way. Unnamed tasks open blank.
-- **Super-tasks and subtasks.** **Tab** makes the selected task a subtask of the task above it, and **Shift+Tab** moves it out one level. Both also work while you're typing a name, so you can build an outline from the keyboard. The **⇤ Outdent / Indent ⇥** toolbar buttons do the same, and you can drag rows in the tasklist.
+- **Super-tasks and subtasks.** **Tab** makes the selected task a subtask of the task above it, and **Shift+Tab** moves it out one level. Both also work while you're typing a name, so you can build an outline from the keyboard. The row menu, the **⇤ Outdent / Indent ⇥** toolbar buttons, and dragging rows in the tasklist do the same.
 - A task with subtasks becomes a summary: its bar (green) spans its subtasks automatically. When its last subtask leaves, it goes back to a normal task with its own dates. No dependency link is kept between a task and its own parent.
 - Finish-to-start dependencies are drawn as a ┐: out of the end of a bar, then down onto the next bar, just inside its left edge.
 - The tasklist shows task names only. Dates and durations are on the timeline.
@@ -59,6 +60,7 @@ src/
   gantt/GanttChart.tsx    owns the dhtmlx instance; DataProcessor → ProjectStore
   gantt/quickEntry.ts     "+" without a dialog, inline name/date field, double-click to edit
   gantt/hierarchy.ts      indent/outdent (Tab/Shift+Tab), summary tasks
+  gantt/rowActions.ts     the ⋯ row menu (add below, outdent, indent, owner)
   gantt/elbowLinks.ts     ┐-shaped finish-to-start links (SVG overlay)
   gantt/timelineZoom.ts   Day/Week/Month scales + slider column width
   entry/parseEntry.ts     the [start, end|days] parser
@@ -69,6 +71,7 @@ src/
   data/bundle.ts, files.ts   .gantt.json export/import (re-keys ids on import)
 src-tauri/
   migrations/0001_init.sql   schema: projects, tasks, task_links
+  migrations/0002_task_owner.sql  tasks.owner
   src/lib.rs                 plugin + migration registration
   capabilities/default.json  what the webview may call (sql, dialog, fs read/write)
 ```

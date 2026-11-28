@@ -78,3 +78,12 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .quick-entry input::placeholder { color: #9aa4ad; }
 .quick-entry input.invalid { border-color: #cf222e; background: var(--error-bg); }
+
+/* ---- timeline: finish-to-start links drawn as "┐" (see gantt/elbowLinks.ts) ---- */
+.gd-native-link-hidden { display: none !important; }
+.gd-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 1; }
+.gd-link { --gd-link-color: var(--dhx-gantt-link-background, #ffa011); }
+.gd-link-hit { fill: none; stroke: transparent; pointer-events: stroke; cursor: pointer; }
+.gd-link-line { fill: none; stroke: var(--gd-link-color); stroke-width: 2; }
+.gd-link-head { fill: var(--gd-link-color); pointer-events: all; cursor: pointer; }
+.gd-link:hover { --gd-link-color: var(--accent); }

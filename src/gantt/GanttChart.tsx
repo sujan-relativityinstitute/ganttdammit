@@ -12,6 +12,7 @@ import {
   rowToGanttTask,
 } from "./mapping";
 import { installQuickEntry } from "./quickEntry";
+import { installElbowLinks } from "./elbowLinks";
 import { applyTimelineZoom, type ZoomLevel, type ZoomValue } from "./timelineZoom";
 
 export type { ZoomLevel, ZoomValue } from "./timelineZoom";
@@ -122,6 +123,7 @@ export function GanttChart({ store, projectId, zoomLevel, zoomValue, onError }: 
     });
 
     gantt.init(containerRef.current!);
+    installElbowLinks(gantt); // link layers only exist once the timeline is initialised
     if (import.meta.env.DEV) (window as any).__gantt = gantt; // devtools/e2e handle
     setReady(true);
 

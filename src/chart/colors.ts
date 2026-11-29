@@ -1,4 +1,4 @@
-import { ancestorsOf, childrenOf, hasChildren, type Id, type Project } from "../model/project";
+import { childrenOf, hasChildren, type Id, type Project } from "../model/project";
 
 /** Palette keys, in the order top-level phases are given them. Tokens: --c-<key> in App.css. */
 export const PHASE_COLORS = ["blue", "teal", "purple", "amber", "pink", "green", "orange", "red"] as const;
@@ -10,25 +10,34 @@ export const COLOR_NAMES: Record<string, string> = {
 };
 
 /**
- * Colour of every task, as palette keys. A task's own colour wins; otherwise it
- * takes the nearest coloured group above it; otherwise its top-level phase's
- * automatic colour (phases take PHASE_COLORS in order). Outside any phase,
- * tasks are blue and milestones slate.
+ * Colour of every task, as palette keys. Every group (a task with subtasks),
+ * at any depth, gets its own colour: the next in PHASE_COLORS down the
+ * outline, skipping the colour of the group it sits in, so a nested group
+ * always stands apart. Plain tasks and milestones take the colour of the group
+ * directly above them. A colour picked by hand wins for that task (and, on a
+ * group, for the tasks directly in it). Outside any group, tasks are blue and
+ * milestones slate. Colours follow position, so moved or pasted tasks recolour
+ * to fit where they land.
  */
 export function taskColors(p: Project): Map<Id, string> {
-  const auto = new Map<Id, string>();
-  let n = 0;
-  for (const t of childrenOf(p, null)) if (hasChildren(p, t.id)) auto.set(t.id, PHASE_COLORS[n++ % PHASE_COLORS.length]);
   const out = new Map<Id, string>();
-  for (const t of Object.values(p.tasks)) {
-    let c = t.color;
-    if (!c) for (const a of ancestorsOf(p, t.id)) if ((c = p.tasks[a]?.color ?? null)) break;
-    if (!c) {
-      const top = [t.id, ...ancestorsOf(p, t.id)].pop()!;
-      c = auto.get(top) ?? null;
+  let n = 0;
+  const walk = (parent: Id | null, parentColor: string | null) => {
+    for (const t of childrenOf(p, parent)) {
+      if (hasChildren(p, t.id)) {
+        let c = t.color;
+        if (!c) {
+          c = PHASE_COLORS[n++ % PHASE_COLORS.length];
+          if (c === parentColor) c = PHASE_COLORS[n++ % PHASE_COLORS.length];
+        }
+        out.set(t.id, c);
+        walk(t.id, c);
+      } else {
+        out.set(t.id, t.color ?? parentColor ?? (t.duration === 0 ? "slate" : "blue"));
+      }
     }
-    out.set(t.id, c ?? (t.duration === 0 && !hasChildren(p, t.id) ? "slate" : "blue"));
-  }
+  };
+  walk(null, null);
   return out;
 }
 

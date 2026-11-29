@@ -391,8 +391,8 @@ export function copyTasks(p: Project, ids: Iterable<Id>): Clip {
 
 /**
  * Paste a Clip right after `afterId`, as its siblings (at the end of the top
- * level when null). Copied tasks keep their nesting, dates, lengths, colours,
- * owners and progress; links among them are recreated. Returns the new ids
+ * level when null). Copied tasks keep their nesting, dates, lengths, owners and
+ * progress, and recolour automatically for where they land; links among them are recreated. Returns the new ids
  * of the pasted top-level tasks.
  */
 export function pasteTasks(d: Draft, clip: Clip, afterId: Id | null): Id[] {
@@ -408,7 +408,8 @@ export function pasteTasks(d: Draft, clip: Clip, afterId: Id | null): Id[] {
     const isRoot = !t.parentId || !inClip.has(t.parentId);
     const id = idMap.get(t.id)!;
     // A ticked summary's snapshot names the originals' ids: copies start without one.
-    d.putTask({ ...t, id, parentId: isRoot ? parent : idMap.get(t.parentId!)!, doneSnapshot: null });
+    // Copies also go back to automatic colour, so they take on the colours of where they land.
+    d.putTask({ ...t, id, parentId: isRoot ? parent : idMap.get(t.parentId!)!, doneSnapshot: null, color: null });
     if (isRoot) {
       order.splice(at++, 0, id);
       roots.push(id);

@@ -196,6 +196,7 @@ export default function App() {
             min={0}
             max={100}
             value={zoomValue}
+            style={{ ["--pct" as string]: `${zoomValue}%` } as React.CSSProperties}
             onChange={(e) => setZoomValue(Number(e.target.value))}
           />
         </div>

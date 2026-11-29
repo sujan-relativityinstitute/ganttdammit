@@ -14,7 +14,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Row ⋯ menu: delete, owner, outdent, indent, milestone, add below
 - [x] Optional columns (Start, Duration, End, Owner): resizable, editable in place, calendar picker for dates
 - [x] Day / Week / Month scales, zoom slider, trackpad pinch, remembered zoom
-- [x] Light and dark themes; bundled Roboto font; logo and wordmark
+- [x] Light and dark themes; bundled Roboto font; logo (Sunset rounded square) and wordmark
 - [x] Keyboard: ↑/↓ select, ⌘↑/⌘↓ move, Enter edit, Escape clear, Tab indent
 - [x] Working-day calendar (Mon–Fri default, set in Preferences): durations and lags count working days
 - [x] Milestones: zero-duration ◆, `[0]` in quick entry, row-menu toggle, links drop onto the point
@@ -30,7 +30,6 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - (next batch to pick from below)
 
 ## Next: UI and UX polish
-- [ ] Logo colour (options shown; awaiting a pick)
 - [ ] Summary rows as shaded bands across tasklist and timeline, with spacing between top-level groups
 - [x] "Add a task…" row below the last task (on hover), a + left of the last task's dot, Enter adds when nothing is selected
 - [ ] Hover tooltip on bars: dates and length

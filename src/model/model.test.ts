@@ -458,13 +458,14 @@ describe("copy / paste", () => {
     const q = edit(project, (d) => pasteTasks(d, copyTasks(project, [ids.X]), null)).project;
     expect(outline(q)).toEqual(["X", "P", "  a", "  b", "Z", "X"]);
   });
-  it("copies keep dates, length, colour, owner and progress", () => {
+  it("copies keep dates, length, owner and progress; colour goes back to automatic", () => {
     const { project, ids } = setup();
     const base = edit(project, (d) => d.updateTask(ids.Z, { color: "red", owner: "Sam", progress: 0.5 })).project;
     let roots: string[] = [];
     const p = edit(base, (d) => (roots = pasteTasks(d, copyTasks(base, [ids.Z]), ids.Z))).project;
     const c = p.tasks[roots[0]], o = p.tasks[ids.Z];
-    expect([c.text, c.start, c.duration, c.color, c.owner, c.progress]).toEqual([o.text, o.start, o.duration, o.color, o.owner, o.progress]);
+    expect([c.text, c.start, c.duration, c.owner, c.progress]).toEqual([o.text, o.start, o.duration, o.owner, o.progress]);
+    expect(c.color).toBeNull();
   });
 });
 

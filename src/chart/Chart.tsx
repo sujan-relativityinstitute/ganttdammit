@@ -209,6 +209,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   const keepExtra = useRef(false); // set just before a setSelected that must keep `extra`
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  /** A plain click: just this row, and it becomes the start of any Shift-click range. */
+  const selectOnly = (id: Id) => {
+    anchor.current = id;
+    setExtra((e) => (e.size ? new Set() : e));
+    setSelected(id);
+  };
   /** Focus `id` while keeping the extra rows (the effect below would otherwise drop them). */
   const focusKeeping = (id: Id | null) => {
     if (id !== selectedRef.current) keepExtra.current = true;
@@ -356,8 +362,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       const s = shownSpan(p, id);
       const top = i * ROW_H + (ROW_H - BAR_H) / 2;
       if (isMilestone(preview && preview.tasks[id] ? preview : p, id)) {
-        // A diamond centred on the end of its day.
-        const left = xOf(s.end) - BAR_H / 2;
+        // A diamond centred in the middle of its day.
+        const left = (xOf(s.start) + xOf(s.end)) / 2 - BAR_H / 2;
         return { left, width: BAR_H, top, right: left + BAR_H, bottom: top + BAR_H, mid: top + BAR_H / 2 };
       }
       const left = xOf(s.start);
@@ -734,7 +740,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       focusKeeping(focus);
       return;
     }
-    setSelected(id);
+    selectOnly(id);
     setRowDragBoth({ id, y0: ev.clientY, gap: -1, active: false });
   };
   const rowDragging = !!rowDrag;
@@ -793,7 +799,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   const onBarPointerDown = (ev: React.PointerEvent, id: Id, mode: BarDrag["mode"]) => {
     if (ev.button !== 0) return;
     ev.stopPropagation();
-    setSelected(id);
+    selectOnly(id);
     setBarDragBoth({ id, mode, x0: ev.clientX, delta: 0, active: false });
   };
   const barDragging = !!barDrag;
@@ -1522,13 +1528,21 @@ function dropLanes(
   return out;
 }
 
-/** Open (line-drawn) arrowhead: a chevron with its point at (x, y), pointing `dir`. */
+/** Arrowhead size: half-width, length, and the line width (as .gd-link-head in chart.css). */
+const HEAD_A = 3.5, HEAD_B = 5, HEAD_W = 2;
+/**
+ * How far a mitred (sharp) chevron's outer point sticks out past its vertex.
+ * The vertex is pulled back by this much, so the point just touches the bar.
+ */
+const HEAD_MITER = HEAD_W / 2 / Math.sin(Math.atan(HEAD_A / HEAD_B));
+
+/** Open (line-drawn) arrowhead, sharp, with its very point at (x, y), pointing `dir`. */
 function chevron(x: number, y: number, dir: "down" | "up" | "left" | "right"): string {
-  const a = 3.5, b = 5; // half-width, length
-  if (dir === "down") return `${x - a},${y - b} ${x},${y} ${x + a},${y - b}`;
-  if (dir === "up") return `${x - a},${y + b} ${x},${y} ${x + a},${y + b}`;
-  if (dir === "right") return `${x - b},${y - a} ${x},${y} ${x - b},${y + a}`;
-  return `${x + b},${y - a} ${x},${y} ${x + b},${y + a}`;
+  const a = HEAD_A, b = HEAD_B, m = HEAD_MITER;
+  if (dir === "down") return `${x - a},${y - m - b} ${x},${y - m} ${x + a},${y - m - b}`;
+  if (dir === "up") return `${x - a},${y + m + b} ${x},${y + m} ${x + a},${y + m + b}`;
+  if (dir === "right") return `${x - m - b},${y - a} ${x - m},${y} ${x - m - b},${y + a}`;
+  return `${x + m + b},${y - a} ${x + m},${y} ${x + m + b},${y + a}`;
 }
 
 function linkPath(type: LinkType, s: Box, t: Box, toMilestone = false, dropX?: number): { d: string; head: string } {
@@ -1540,7 +1554,7 @@ function linkPath(type: LinkType, s: Box, t: Box, toMilestone = false, dropX?: n
     // A diamond's edge drops away from its point, so an off-centre lane lands lower on it.
     const edge = toMilestone ? Math.abs(xd - (t.left + t.width / 2)) : 0;
     const tip = down ? t.top + edge : t.bottom - edge;
-    const end = down ? tip - 0.75 : tip + 0.75; // stop at the chevron's point (stroke width)
+    const end = down ? tip - HEAD_MITER - 1 : tip + HEAD_MITER + 1; // the line stops inside the chevron's point
     return {
       d: rounded([[x1, y1], [xd, y1], [xd, end]]),
       head: chevron(xd, tip, down ? "down" : "up"),
@@ -1551,7 +1565,7 @@ function linkPath(type: LinkType, s: Box, t: Box, toMilestone = false, dropX?: n
   const intoLeft = type === SS; // arrow enters from the left (pointing right)
   const out = type === SS || type === SF ? Math.min(fromX, toX) - 12 : Math.max(fromX, toX) + 12;
   return {
-    d: rounded([[fromX, s.mid], [out, s.mid], [out, t.mid], [toX, t.mid]]),
+    d: rounded([[fromX, s.mid], [out, s.mid], [out, t.mid], [intoLeft ? toX - HEAD_MITER - 1 : toX + HEAD_MITER + 1, t.mid]]),
     head: chevron(toX, t.mid, intoLeft ? "right" : "left"),
   };
 }

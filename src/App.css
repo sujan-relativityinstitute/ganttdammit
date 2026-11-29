@@ -8,7 +8,9 @@
   --muted: #59636e;
   --border: #d1d9e0;
   --toolbar-bg: #f6f8fa;
-  --accent: #0969da;
+  --accent: #0969da; /* selection, today, focus: where you are */
+  --control: #8c959f; /* chosen controls (Day/Week/Month, slider, +): neutral, so the logo is the only warm colour */
+  --control-fg: #ffffff;
   --error-bg: #ffebe9;
   --error-fg: #82071e;
   --danger: #cf222e;
@@ -57,6 +59,8 @@
     --border: #30363d;
     --toolbar-bg: #161b22;
     --accent: #4493f8;
+    --control: #8b949e;
+    --control-fg: #0f1419;
     --error-bg: #3c1618;
     --error-fg: #ffa198;
     --danger: #f85149;
@@ -96,6 +100,8 @@
   --border: #30363d;
   --toolbar-bg: #161b22;
   --accent: #4493f8;
+  --control: #8b949e;
+  --control-fg: #0f1419;
   --error-bg: #3c1618;
   --error-fg: #ffa198;
   --danger: #f85149;
@@ -204,11 +210,30 @@ html, body, #root { height: 100%; margin: 0; }
 .zoom-control { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .zoom { display: inline-flex; }
 .zoom button { flex: 1; }
-.zoom-slider { width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.toolbar .zoom-slider {
+  /* Drawn by hand: the browser's own slider shows a dark track next to a light colour. */
+  -webkit-appearance: none; appearance: none; width: 100%; height: 14px; margin: 0; padding: 0;
+  border: 0; border-radius: 0; background: transparent; cursor: pointer;
+}
+.zoom-slider::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--control) var(--pct, 50%), var(--border) var(--pct, 50%));
+}
+.zoom-slider::-moz-range-track { height: 4px; border-radius: 2px; background: var(--border); }
+.zoom-slider::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--control); }
+.zoom-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%;
+  background: var(--bg); border: 2px solid var(--control); box-shadow: 0 1px 2px var(--shadow);
+}
+.zoom-slider::-moz-range-thumb {
+  width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--control);
+}
+.zoom-slider:focus-visible { outline: none; }
+.zoom-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
 .zoom button { border-radius: 0; margin-left: -1px; }
 .zoom button:first-child { border-radius: 6px 0 0 6px; }
 .zoom button:last-child { border-radius: 0 6px 6px 0; }
-.zoom button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.zoom button.active { background: var(--control); border-color: var(--control); color: var(--control-fg); }
 
 .error {
   display: flex; gap: 12px; align-items: center;
@@ -249,7 +274,7 @@ html, body, #root { height: 100%; margin: 0; }
 .toolbar .prefs-days button {
   flex: 1; padding: 5px 0; font-size: 11px; border-radius: 6px; color: var(--muted);
 }
-.toolbar .prefs-days button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.toolbar .prefs-days button.on { background: var(--control); border-color: var(--control); color: var(--control-fg); }
 .prefs-note { margin: 10px 0 0; color: var(--muted); line-height: 1.45; }
 
 /* app tooltips (Tooltips.tsx): quicker and on-theme instead of the browser's own */
@@ -261,3 +286,4 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .gd-tooltip.above { transform: translate(-50%, -100%); }
 @keyframes gd-tip-in { from { opacity: 0; } to { opacity: 1; } }
+.gd-tooltip.fading { opacity: 0; transition: opacity 0.25s ease-in; } /* after 1.5s (TOOLTIP_SHOW) */

@@ -1,13 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <circle cx="50" cy="50" r="50" fill="#3b6fe0" />
-  <g fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
-    <!-- G: the same height as D and centered on the same vertical midline. -->
-    <path d="M 42 24 L 30 24 Q 18 24 18 36 L 18 64 Q 18 76 30 76 L 39 76" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="7 7 86 86">
+  <!-- Sunset: a rounded square, orange (top left) to red (bottom right). The view box is
+       cropped to the square, so the GD sits closer to its edges than in the old circle. -->
+  <defs>
+    <linearGradient id="sunset" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8a3d" />
+      <stop offset="1" stop-color="#e8384f" />
+    </linearGradient>
+  </defs>
+  <rect x="7" y="7" width="86" height="86" rx="20" fill="url(#sunset)" />
+  <!-- The GD is scaled to 90% about the centre, so the gaps stay equal on every side (11 units). -->
+  <g fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" transform="translate(50 50) scale(0.9) translate(-50 -50)">
+    <!-- G: the same height as D and centered on the same vertical midline. Its straight
+         sides are long enough that the GD is as tall as it is wide (71 × 71 with the
+         stroke), so the gaps to the square's edges are equal all round. -->
+    <path d="M 42 18 L 30 18 Q 18 18 18 30 L 18 70 Q 18 82 30 82 L 39 82" />
     <!-- The G's terminal rises to D's own (centered) half-height, then
          continues straight across as the arrow, through the D's stem. -->
-    <path d="M 39 76 L 39 62 Q 39 50 49 50 L 74 50" />
+    <path d="M 39 82 L 39 62 Q 39 50 49 50 L 74 50" />
     <polyline points="66,42 74,50 66,58" />
-    <!-- D: unchanged shape, shifted up to share the G's vertical center. -->
-    <path d="M 54 24 L 70 24 Q 82 24 82 36 L 82 64 Q 82 76 70 76 L 54 76 Z" />
+    <!-- D: the same height as the G, sharing its vertical center. -->
+    <path d="M 54 18 L 70 18 Q 82 18 82 30 L 82 70 Q 82 82 70 82 L 54 82 Z" />
   </g>
 </svg>

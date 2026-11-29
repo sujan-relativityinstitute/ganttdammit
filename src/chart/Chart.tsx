@@ -94,6 +94,8 @@ const HEADER_H = 50; // two header rows
 const HEADER_H3 = 62; // three (with weekday initials)
 const NAME_W = 300; // default name column (with its ⋯ menu); optional columns add to the tasklist's width
 const MIN_COL_W = 48;
+/** Half a milestone diamond's width, corner to corner (a 15px square turned 45°: see .gd-diamond). */
+const MS_HALF = (15 * Math.SQRT2) / 2;
 const WIDTHS_KEY = "gd.colwidths";
 type ColWidths = Record<"name" | ColumnId, number>;
 function loadWidths(): ColWidths {
@@ -362,8 +364,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       const s = shownSpan(p, id);
       const top = i * ROW_H + (ROW_H - BAR_H) / 2;
       if (isMilestone(preview && preview.tasks[id] ? preview : p, id)) {
-        // A diamond centred in the middle of its day.
-        const left = (xOf(s.start) + xOf(s.end)) / 2 - BAR_H / 2;
+        // A diamond near the end of its day: its right corner just inside the line that
+        // ends the day (the middle of the day when the day is too narrow for that).
+        const centre = Math.max((xOf(s.start) + xOf(s.end)) / 2, xOf(s.end) - MS_HALF - 1);
+        const left = centre - BAR_H / 2;
         return { left, width: BAR_H, top, right: left + BAR_H, bottom: top + BAR_H, mid: top + BAR_H / 2 };
       }
       const left = xOf(s.start);
@@ -1110,7 +1114,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                           )}
                           <span className="wk-num">{c.label}</span>
                         </>
-                      ) : (
+                      ) : row.kind === "mid" && zoomLevel === "day" && c.weekend ? null /* days off: no date, just the letter and shading */ : (
                         <span>{c.label}</span>
                       )}
                     </div>

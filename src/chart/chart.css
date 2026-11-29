@@ -101,8 +101,31 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
   position: sticky; top: 0; z-index: 4;
   background: var(--bg); border-bottom: 1px solid var(--border);
 }
-.gd-scale-row { position: relative; height: 50%; }
+.gd-scale { display: flex; flex-direction: column; }
+.gd-scale-row { position: relative; flex: 1; }
 .gd-scale-row.top { border-bottom: 1px solid var(--grid); }
+.gd-scale.rows-3 .gd-scale-row.top { flex: 0 0 22px; }
+.gd-scale.rows-3 .gd-scale-row.mid { flex: 0 0 20px; }
+.gd-scale.rows-3 .gd-scale-row.dow { flex: 1; }
+/* weekday initials: small, muted; days off narrower (see DAY_OFF_WIDTH) */
+.gd-scale-row.dow .gd-scale-cell { font-size: 10px; }
+/* day numbers match the weekday letters (10px) */
+.gd-scale.zoom-day .gd-scale-row.mid .gd-scale-cell { font-size: 10px; }
+/* Week view: weekday letters divided only at week starts (Mondays), matching the week row */
+.gd-scale.zoom-week .gd-scale-row.dow .gd-scale-cell:not(.mon) { border-left-color: transparent; }
+/* Week view with initials: the Monday's date sits over its M, week number to the right */
+.gd-scale-cell.wk { justify-content: flex-start; }
+.gd-scale-cell.wk .wk-date { flex: none; text-align: center; color: var(--fg); font-size: 10px; }
+.gd-scale-cell.wk .wk-date.today { color: var(--accent); font-weight: 600; }
+.gd-scale-cell.wk .wk-num { position: absolute; left: 50%; transform: translateX(-50%); font-size: 10px; color: var(--muted); opacity: 0.8; } /* centred in the week */
+.gd-scale-row.dow .gd-scale-cell.weekend { opacity: 0.6; }
+/* today: a chip on its day (number or initial) */
+.gd-scale-cell.today > span {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 16px; height: 15px; padding: 0 3px; border-radius: 4px;
+  background: var(--accent); color: #fff; font-weight: 600;
+}
+.gd-scale.rows-3 .gd-scale-row.dow .gd-scale-cell.today > span { background: transparent; color: var(--accent); }
 .gd-scale-cell {
   position: absolute; top: 0; bottom: 0;
   display: flex; align-items: center; justify-content: center;
@@ -115,8 +138,27 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 /* tasklist */
 .gd-tasklist {
   position: sticky; left: 0; z-index: 3; /* above everything in the timeline while scrolling */
+  display: flex; flex-direction: column;
   background: var(--bg); border-right: 1px solid var(--border);
 }
+/* below the last task: an "+ Add task" row appears on hover */
+.gd-addzone { flex: 1; min-height: calc(var(--row-h) * 2); }
+.gd-addrow {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 0 0 26px;
+  border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  text-align: left; cursor: pointer; opacity: 0; transition: opacity 0.12s;
+}
+.gd-addrow svg { width: 13px; height: 13px; color: var(--accent); }
+.gd-addzone:hover .gd-addrow { opacity: 1; }
+.gd-addrow:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+/* the last row's + (left of its dot) */
+.gd-add-below {
+  flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--accent); cursor: pointer; opacity: 0; transition: opacity 0.12s;
+}
+.gd-add-below svg { width: 12px; height: 12px; }
+.gd-add-below:hover { opacity: 1; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .gd-row { position: relative; display: flex; align-items: center; border-bottom: 1px solid var(--grid); font-size: 12px; }
 .gd-row.selected { background: var(--sel-fade) fixed; }
 .gd-row.summary .gd-text { font-weight: 600; }
@@ -170,32 +212,67 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-menu button:hover, .gd-head-add:hover { background: var(--toolbar-bg); color: var(--accent); }
 .gd-head-add { height: 26px; color: var(--muted); }
 /* New task: a small solid blue button right after the "Tasks" heading */
-.gd-head-add.new { height: 22px; border-radius: 6px; background: var(--accent); color: #fff; }
-.gd-head-add.new:hover { background: color-mix(in srgb, var(--accent) 85%, #000); color: #fff; }
-.gd-head-add.new svg { width: 14px; height: 14px; stroke-width: 2; }
+.gd-head-add.new {
+  height: 20px; border-radius: 6px; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  transition: background 0.12s, color 0.12s, transform 0.12s;
+}
+.gd-head-add.new:hover { background: var(--accent); color: #fff; transform: translateY(-0.5px); }
+.gd-head-add.new svg { width: 12px; height: 12px; stroke-width: 1.8; }
 
 /* timeline */
 .gd-timeline { position: relative; overflow: hidden; z-index: 0; isolation: isolate; /* bars/links stack inside, never over the tasklist */ }
-.gd-gridline { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--grid); pointer-events: none; }
+.gd-gridline { position: absolute; top: 0; border-left: 1px solid var(--grid); pointer-events: none; }
 .gd-gridline.weekend { background: var(--weekend); }
 .gd-row-bg { position: absolute; left: 0; right: 0; border-bottom: 1px solid var(--grid); pointer-events: none; }
 .gd-row-bg.selected { background: var(--sel-fade) fixed; }
-.gd-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--today); opacity: 0.6; pointer-events: none; z-index: 1; }
+.gd-today { position: absolute; top: 0; background: color-mix(in srgb, var(--accent) 9%, transparent); border-left: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); pointer-events: none; z-index: 0; } /* today's column */
 
 .gd-bar {
   --bar-radius: 6px; /* keep in step with LINK_RADIUS in Chart.tsx */
   position: absolute; z-index: 2;
   display: flex; align-items: center; justify-content: center;
-  background: var(--bar); color: var(--bar-text);
+  /* remaining work: a soft tint of the task's colour; done work (.gd-progress): full colour */
+  background: color-mix(in srgb, var(--c, var(--bar)) 38%, var(--bg)); color: var(--bar-text);
   border-radius: var(--bar-radius); font-size: 13px; cursor: grab;
 }
-/* Every task's name sits just left of its bar (or bracket): small, grey, right-aligned. */
-.gd-bar-text {
-  position: absolute; right: 100%; top: 0; width: max-content; max-width: 240px;
-  margin-right: 19px; line-height: 22px; /* = BAR_H; clear of the start link circle */
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right;
-  font-size: 11px; font-weight: 500; color: var(--task-label); pointer-events: none;
+.gd-progress {
+  position: absolute; left: 0; top: 0; bottom: 0; pointer-events: none;
+  background: var(--c, var(--bar)); border-radius: var(--bar-radius) 0 0 var(--bar-radius);
 }
+.gd-progress.full { border-radius: var(--bar-radius); }
+/* progress handle: a small triangle under the bar, pointing up at the done mark, shown on hover */
+.gd-progress-handle {
+  position: absolute; bottom: -8px; width: 11px; height: 8px; margin-left: -5.5px; z-index: 3;
+  background: var(--c, var(--bar)); clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  cursor: ew-resize; opacity: 0; transition: opacity 0.1s;
+}
+.gd-bar:hover .gd-progress-handle, .gd-progress-handle.dragging { opacity: 1; }
+.gd-progress-tip {
+  position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); z-index: 4;
+  padding: 1px 5px; border-radius: 4px; background: var(--toast-bg); color: var(--toast-fg);
+  font-size: 11px; font-weight: 600; white-space: nowrap; pointer-events: none;
+}
+/* Every task's name sits just left of its bar (or bracket): small, grey, right-aligned,
+   with a done checkbox to its left that shows on hover (or stays, ticked). */
+.gd-bar-text {
+  position: absolute; right: 100%; top: 0; height: 22px; /* = BAR_H */
+  display: flex; align-items: center; gap: 6px; padding-left: 4px;
+  margin-right: 19px; /* clear of the start link circle */
+  font-size: 11px; font-weight: 500; color: var(--task-label); white-space: nowrap; cursor: default;
+}
+.gd-label { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.gd-check {
+  flex: none; width: 13px; height: 13px; padding: 0; border-radius: 3px;
+  border: 1.5px solid color-mix(in srgb, var(--task-label) 70%, transparent); background: var(--bg);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  opacity: 0; transition: opacity 0.12s;
+}
+.gd-bar-text:hover .gd-check, .gd-check:focus-visible { opacity: 1; }
+.gd-check:hover { border-color: var(--c, var(--accent)); }
+.gd-check.on { opacity: 1; border-color: var(--c, var(--accent)); background: var(--c, var(--accent)); }
+.gd-check svg { width: 9px; height: 9px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.gd-bar.summary .gd-check.on { border-color: var(--bracket-selected); background: var(--bracket-selected); }
 /* A super-task isn't a bar: it's a grey downward bracket spanning its
    subtasks. The box stays
    full size so it can still be dragged and linked; the bracket's top sits at
@@ -207,11 +284,13 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-bracket path {
   fill: var(--bracket);
 }
+.gd-bracket rect.done { fill: var(--bracket-selected); } /* rolled-up progress along the bracket */
 .gd-bar.summary.selected { box-shadow: none; }
 .gd-bar.summary.selected .gd-bracket path { fill: var(--bracket-selected); }
 .gd-flash {
   position: absolute; top: 0; line-height: 22px; /* = BAR_H */
   font-size: 11px; font-weight: 600; color: #fff; white-space: nowrap; pointer-events: none;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.45); /* stays legible on a pale (unstarted) bar */
   animation: gd-flash 0.5s linear forwards; /* one flash: full, then gone */
 }
 .gd-flash.start { left: 8px; }
@@ -221,15 +300,33 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-bar.milestone { background: transparent; overflow: visible; }
 .gd-diamond {
   position: absolute; left: 50%; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px;
-  background: var(--milestone); border-radius: 2px; transform: rotate(45deg); pointer-events: none;
+  background: var(--c, var(--milestone)); border-radius: 2px; transform: rotate(45deg); pointer-events: none;
 }
 .gd-bar.milestone.selected { box-shadow: none; }
 .gd-bar.milestone.selected .gd-diamond { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .gd-bar.milestone .gd-flash { left: calc(100% + 6px); right: auto; color: var(--fg); } /* beside the diamond */
-.gd-ms-mark {
-  flex: none; width: 7px; height: 7px; margin: 0 6px 0 1px; background: var(--milestone);
-  border-radius: 1px; transform: rotate(45deg);
+/* the row's colour: a dot (a small diamond for milestones); click to pick a colour */
+.gd-dot {
+  flex: none; width: 9px; height: 9px; margin: 0 7px 0 0; padding: 0; border: 0; border-radius: 50%;
+  background: var(--c, var(--bar)); cursor: pointer;
 }
+.gd-dot.ms { width: 8px; height: 8px; border-radius: 1.5px; transform: rotate(45deg); margin: 0 8px 0 1px; }
+.gd-dot:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--bar)) 30%, transparent); }
+.gd-colorpick {
+  position: fixed; z-index: 50; padding: 8px; width: 156px;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 28px var(--shadow); font-size: 12px;
+}
+.gd-swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.gd-swatch { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
+.gd-swatch:hover { transform: scale(1.12); }
+.gd-swatch.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--fg); }
+.gd-swatch-auto {
+  display: block; width: 100%; margin-top: 8px; padding: 5px 6px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer;
+}
+.gd-swatch-auto:hover { background: var(--toolbar-bg); color: var(--fg); }
+.gd-swatch-auto.on { color: var(--accent); font-weight: 600; }
 .gd-menu button.on { color: var(--accent); }
 .gd-menu button:disabled { opacity: 0.35; cursor: default; }
 .gd-resize { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
@@ -258,7 +355,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-link:hover { --c: var(--accent); }
 .gd-link-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
 .gd-link-line { fill: none; stroke: var(--c); stroke-width: 2; }
-.gd-link-head { fill: var(--c); pointer-events: all; cursor: pointer; }
+.gd-link-head { fill: none; stroke: var(--c); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: stroke; cursor: pointer; } /* open chevron */
 .gd-link-temp { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; }
 
 .gd-empty { position: absolute; top: 90px; left: 24px; color: var(--muted); pointer-events: none; }

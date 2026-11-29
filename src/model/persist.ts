@@ -16,6 +16,16 @@ export function fromRowDate(s: string): Date {
   return new Date(+m[1], +m[2] - 1, +m[3]);
 }
 
+function parseSnapshot(raw: string | null | undefined): Task["doneSnapshot"] {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 export function projectFromRows(tasks: TaskRow[], links: LinkRow[]): Project {
   const t: Record<string, Task> = {};
   for (const r of tasks) {
@@ -27,9 +37,12 @@ export function projectFromRows(tasks: TaskRow[], links: LinkRow[]): Project {
       planned: fromRowDate(r.planned_start ?? r.start_date), // rows saved before this existed
       duration: r.type === "milestone" ? 0 : Math.max(1, Number(r.duration) || 1),
       progress: Number(r.progress) || 0,
+      progressBefore: r.progress_before ?? null,
+      doneSnapshot: parseSnapshot(r.done_snapshot),
       sortOrder: Number(r.sort_order) || 0,
       isOpen: !!r.is_open,
       owner: r.owner ?? null,
+      color: r.color ?? null,
     };
   }
   // A parent that no longer exists would orphan its subtree: lift it to the top.
@@ -59,9 +72,12 @@ function taskToRow(p: Project, t: Task, projectId: string): TaskInput {
     planned_start: toRowDate(t.planned),
     duration: t.duration,
     progress: t.progress,
+    progress_before: t.progressBefore,
+    done_snapshot: t.doneSnapshot ? JSON.stringify(t.doneSnapshot) : null,
     sort_order: t.sortOrder,
     is_open: t.isOpen,
     owner: t.owner,
+    color: t.color,
   };
 }
 

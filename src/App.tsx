@@ -7,6 +7,7 @@ import { confirmDialog } from "./confirm";
 import { ProjectPicker } from "./ProjectPicker";
 import { Icon } from "./chart/icons";
 import { ThemeToggle } from "./ThemeToggle";
+import { Tooltips } from "./Tooltips";
 import { Preferences, loadWorkWeek } from "./Preferences";
 import "./App.css";
 import logo from "../logo.svg";
@@ -139,6 +140,7 @@ export default function App() {
 
   return (
     <div className="app">
+      <Tooltips />
       <header className="toolbar">
         <Brand />
 

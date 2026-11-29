@@ -21,6 +21,16 @@
   --bar-text: #fff;
   --summary: #23b46d;
   --milestone: #3d4752; /* dark slate diamonds */
+  /* task palette (colour by phase); bars draw remaining work as a tint, done work full */
+  --c-blue: #4f7cf7;
+  --c-teal: #18a999;
+  --c-purple: #8b6cf0;
+  --c-amber: #e2a20f;
+  --c-pink: #e0609f;
+  --c-green: #3fae63;
+  --c-orange: #ef8233;
+  --c-red: #e25a52;
+  --c-slate: #3d4752;
   --bracket: #a3acb6;
   --bracket-selected: #6e7781;
   --task-label: #8c959f;
@@ -58,6 +68,15 @@
     --bar-text: #fff;
     --summary: #2ea86a;
     --milestone: #aeb8c2;
+    --c-blue: #5a8cf5;
+    --c-teal: #2bb8a7;
+    --c-purple: #9b80f3;
+    --c-amber: #e0aa32;
+    --c-pink: #e273ab;
+    --c-green: #4fbb74;
+    --c-orange: #ef9050;
+    --c-red: #e66d65;
+    --c-slate: #aeb8c2;
     --bracket: #5d6772;
     --bracket-selected: #8b949e;
     --task-label: #7d8590;
@@ -88,6 +107,15 @@
   --bar-text: #fff;
   --summary: #2ea86a;
   --milestone: #aeb8c2;
+  --c-blue: #5a8cf5;
+  --c-teal: #2bb8a7;
+  --c-purple: #9b80f3;
+  --c-amber: #e0aa32;
+  --c-pink: #e273ab;
+  --c-green: #4fbb74;
+  --c-orange: #ef9050;
+  --c-red: #e66d65;
+  --c-slate: #aeb8c2;
   --bracket: #5d6772;
   --bracket-selected: #8b949e;
   --task-label: #7d8590;
@@ -223,3 +251,13 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .toolbar .prefs-days button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .prefs-note { margin: 10px 0 0; color: var(--muted); line-height: 1.45; }
+
+/* app tooltips (Tooltips.tsx): quicker and on-theme instead of the browser's own */
+.gd-tooltip {
+  position: fixed; z-index: 100; transform: translateX(-50%); max-width: 280px;
+  padding: 4px 8px; border-radius: 6px; background: var(--toast-bg); color: var(--toast-fg);
+  font-size: 11px; line-height: 1.35; pointer-events: none; box-shadow: 0 2px 8px var(--shadow);
+  animation: gd-tip-in 0.1s ease-out;
+}
+.gd-tooltip.above { transform: translate(-50%, -100%); }
+@keyframes gd-tip-in { from { opacity: 0; } to { opacity: 1; } }

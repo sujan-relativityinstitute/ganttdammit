@@ -5,18 +5,24 @@ import { setWorkWeek } from "./calendar";
 beforeEach(() => setWorkWeek([true, true, true, true, true, true, true]));
 import {
   addLink,
+  copyTasks,
+  pasteTasks,
   deleteLink,
   applyEntry,
   createBelow,
   createTask,
   deleteTask,
   indent,
+  indentMany,
+  outdentMany,
   moveStep,
+  setDone,
+  setProgress,
   moveDates,
   outdent,
   resize,
 } from "./ops";
-import { edit, emptyProject, spanOf, visibleRows, FF, SS, type Project } from "./project";
+import { edit, emptyProject, isDone, spanOf, visibleRows, FF, SS, type Project } from "./project";
 import { enforce } from "./schedule";
 import { parseEntry } from "../entry/parseEntry";
 
@@ -327,5 +333,158 @@ describe("quick entry", () => {
     const p = edit(project, (d) => applyEntry(d, ids.T, parseEntry("Design [12/3; 4]", D(11, 27)))).project;
     expect(p.tasks[ids.T].text).toBe("Design");
     expect(span(p, ids.T)).toBe("12/3-12/6");
+  });
+});
+
+describe("done checkbox", () => {
+  const setup = () =>
+    build((d, ids) => {
+      task(d, ids, "P", D(12, 1), 1);
+      task(d, ids, "a", D(12, 1), 2, "P");
+      task(d, ids, "b", D(12, 1), 3, "P");
+      task(d, ids, "c", D(12, 1), 1, "P");
+      d.updateTask(ids.a, { progress: 0.4 });
+      d.updateTask(ids.b, { progress: 1 });
+    });
+  it("ticking a task makes it 100%; unticking restores its value", () => {
+    const { project, ids } = setup();
+    let p = edit(project, (d) => setDone(d, ids.a, true)).project;
+    expect(p.tasks[ids.a].progress).toBe(1);
+    expect(isDone(p, ids.a)).toBe(true);
+    p = edit(p, (d) => setDone(d, ids.a, false)).project;
+    expect(p.tasks[ids.a].progress).toBe(0.4);
+  });
+  it("the reported case: ticked tasks stay ticked after a group tick + untick", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "FATP", D(12, 1), 1);
+      task(d, ids, "Step 5", D(12, 1), 2, "FATP");
+      task(d, ids, "Test 2", D(12, 1), 2, "FATP");
+      task(d, ids, "OQA", D(12, 1), 2, "FATP");
+    });
+    let p = edit(project, (d) => {
+      setDone(d, ids["Step 5"], true);
+      setDone(d, ids["Test 2"], true);
+      setProgress(d, ids.OQA, 0.55);
+    }).project;
+    p = edit(p, (d) => setDone(d, ids.FATP, true)).project;
+    expect(["Step 5", "Test 2", "OQA"].map((n) => p.tasks[ids[n]].progress)).toEqual([1, 1, 1]);
+    p = edit(p, (d) => setDone(d, ids.FATP, false)).project;
+    expect(["Step 5", "Test 2", "OQA"].map((n) => p.tasks[ids[n]].progress)).toEqual([1, 1, 0.55]);
+    // each ticked task still remembers its own earlier value
+    p = edit(p, (d) => setDone(d, ids["Step 5"], false)).project;
+    expect(p.tasks[ids["Step 5"]].progress).toBe(0);
+  });
+  it("nested groups keep their own snapshots", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "Outer", D(12, 1), 1);
+      task(d, ids, "Inner", D(12, 1), 1, "Outer");
+      task(d, ids, "i1", D(12, 1), 2, "Inner");
+      task(d, ids, "o1", D(12, 1), 2, "Outer");
+      d.updateTask(ids.i1, { progress: 0.3 });
+      d.updateTask(ids.o1, { progress: 0.2 });
+    });
+    let p = edit(project, (d) => setDone(d, ids.Inner, true)).project;
+    p = edit(p, (d) => setDone(d, ids.Outer, true)).project;
+    p = edit(p, (d) => setDone(d, ids.Outer, false)).project;
+    expect([p.tasks[ids.i1].progress, p.tasks[ids.o1].progress]).toEqual([1, 0.2]); // Inner stays ticked
+    p = edit(p, (d) => setDone(d, ids.Inner, false)).project;
+    expect(p.tasks[ids.i1].progress).toBe(0.3);
+  });
+  it("a task changed by hand after a group tick keeps its new value on untick", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "G", D(12, 1), 1);
+      task(d, ids, "a", D(12, 1), 2, "G");
+      task(d, ids, "b", D(12, 1), 2, "G");
+    });
+    let p = edit(project, (d) => setDone(d, ids.G, true)).project;
+    p = edit(p, (d) => setProgress(d, ids.a, 0.8)).project;
+    p = edit(p, (d) => setDone(d, ids.G, false)).project;
+    expect([p.tasks[ids.a].progress, p.tasks[ids.b].progress]).toEqual([0.8, 0]);
+  });
+  it("ticking a group ticks every task in it; unticking restores each one", () => {
+    const { project, ids } = setup();
+    let p = edit(project, (d) => setDone(d, ids.P, true)).project;
+    expect([ids.a, ids.b, ids.c].map((i) => p.tasks[i].progress)).toEqual([1, 1, 1]);
+    expect(isDone(p, ids.P)).toBe(true);
+    p = edit(p, (d) => setDone(d, ids.P, false)).project;
+    expect([ids.a, ids.b, ids.c].map((i) => p.tasks[i].progress)).toEqual([0.4, 1, 0]);
+  });
+  it("a value set by hand after ticking becomes the truth", () => {
+    const { project, ids } = setup();
+    let p = edit(project, (d) => setDone(d, ids.a, true)).project;
+    p = edit(p, (d) => setProgress(d, ids.a, 0.7)).project;
+    p = edit(p, (d) => setDone(d, ids.a, true)).project;
+    p = edit(p, (d) => setDone(d, ids.a, false)).project;
+    expect(p.tasks[ids.a].progress).toBe(0.7);
+  });
+  it("unticking a task that was 100% by hand goes to 0", () => {
+    const { project, ids } = setup();
+    const p = edit(project, (d) => setDone(d, ids.b, false)).project;
+    expect(p.tasks[ids.b].progress).toBe(0);
+  });
+});
+
+describe("copy / paste", () => {
+  const setup = () =>
+    build((d, ids) => {
+      task(d, ids, "X", D(12, 1), 2); // outside the selection
+      task(d, ids, "P", D(12, 3), 1);
+      task(d, ids, "a", D(12, 3), 2, "P");
+      task(d, ids, "b", D(12, 5), 2, "P");
+      task(d, ids, "Z", D(12, 20), 1);
+      addLink(d, ids.X, ids.a); // incoming: severed
+      addLink(d, ids.a, ids.b); // internal: kept
+      addLink(d, ids.b, ids.Z); // outgoing: severed
+    });
+  it("pastes after the selected task, keeping nesting and internal links only", () => {
+    const { project, ids } = setup();
+    const clip = copyTasks(project, [ids.P]);
+    expect(clip.tasks.map((t) => t.text)).toEqual(["P", "a", "b"]);
+    expect(clip.links).toHaveLength(1);
+    let roots: string[] = [];
+    const p = edit(project, (d) => (roots = pasteTasks(d, clip, ids.Z))).project;
+    expect(outline(p)).toEqual(["X", "P", "  a", "  b", "Z", "P", "  a", "  b"]);
+    const newIds = new Set([roots[0], ...Object.values(p.tasks).filter((t) => t.parentId === roots[0]).map((t) => t.id)]);
+    const touching = Object.values(p.links).filter((l) => newIds.has(l.source) || newIds.has(l.target));
+    expect(touching).toHaveLength(1); // only the copied a → b
+    expect(newIds.has(touching[0].source) && newIds.has(touching[0].target)).toBe(true);
+    expect(Object.keys(p.links)).toHaveLength(4); // the originals untouched
+  });
+  it("a shift-selected run of siblings pastes in order; nothing selected pastes at the end", () => {
+    const { project, ids } = setup();
+    const clip = copyTasks(project, [ids.b, ids.a]);
+    const p = edit(project, (d) => pasteTasks(d, clip, ids.a)).project;
+    expect(outline(p)).toEqual(["X", "P", "  a", "  a", "  b", "  b", "Z"]);
+    const q = edit(project, (d) => pasteTasks(d, copyTasks(project, [ids.X]), null)).project;
+    expect(outline(q)).toEqual(["X", "P", "  a", "  b", "Z", "X"]);
+  });
+  it("copies keep dates, length, colour, owner and progress", () => {
+    const { project, ids } = setup();
+    const base = edit(project, (d) => d.updateTask(ids.Z, { color: "red", owner: "Sam", progress: 0.5 })).project;
+    let roots: string[] = [];
+    const p = edit(base, (d) => (roots = pasteTasks(d, copyTasks(base, [ids.Z]), ids.Z))).project;
+    const c = p.tasks[roots[0]], o = p.tasks[ids.Z];
+    expect([c.text, c.start, c.duration, c.color, c.owner, c.progress]).toEqual([o.text, o.start, o.duration, o.color, o.owner, o.progress]);
+  });
+});
+
+describe("indent / outdent several", () => {
+  it("Tab moves a selected run under the task above it, in order; Shift+Tab brings them back", () => {
+    const { project, ids } = build((d, ids) => {
+      for (const n of ["X", "A", "B", "C", "Y"]) task(d, ids, n, D(12, 1), 1);
+    });
+    let p = edit(project, (d) => indentMany(d, [ids.C, ids.A, ids.B])).project;
+    expect(outline(p)).toEqual(["X", "  A", "  B", "  C", "Y"]);
+    p = edit(p, (d) => outdentMany(d, [ids.A, ids.B, ids.C])).project;
+    expect(outline(p)).toEqual(["X", "A", "B", "C", "Y"]);
+  });
+  it("a selected subtask of a selected task just moves along with it", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "X", D(12, 1), 1);
+      task(d, ids, "P", D(12, 1), 1);
+      task(d, ids, "k", D(12, 1), 1, "P");
+    });
+    const p = edit(project, (d) => indentMany(d, [ids.P, ids.k])).project;
+    expect(outline(p)).toEqual(["X", "  P", "    k"]);
   });
 });

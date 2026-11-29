@@ -5,12 +5,15 @@ import { nextWorkday, prevWorkday, workdaysBetween, workdaysThrough } from "../m
 import { confirmDialog } from "../confirm";
 import {
   addDays,
+  ancestorsOf,
   daysBetween,
   descendantsOf,
   edit,
   hasChildren as hasKids,
   isAncestor,
+  isDone,
   isMilestone,
+  rollupProgress,
   spanOf,
   startOfDay,
   visibleRows,
@@ -35,6 +38,14 @@ import {
   indent,
   moveBefore,
   moveStep,
+  indentMany,
+  outdentMany,
+  copyTasks,
+  pasteTasks,
+  type Clip,
+  setDone,
+  setColor,
+  setProgress,
   setMilestone,
   moveDates,
   outdent,
@@ -45,9 +56,11 @@ import {
 } from "../model/ops";
 import { earliestStart, relax } from "../model/schedule";
 import { useProject } from "./useProject";
-import { pxPerDay, scaleRows, timeRange, type ZoomLevel } from "./scale";
+import { makeAxis, pxPerDay, scaleRows, timeRange, type ZoomLevel } from "./scale";
 import { Icon } from "./icons";
 import { DatePicker } from "./DatePicker";
+import { ColorPicker } from "./ColorPicker";
+import { COLOR_NAMES, colorVar, taskColors } from "./colors";
 import "./chart.css";
 
 export type { ZoomLevel } from "./scale";
@@ -77,7 +90,8 @@ interface Props {
 
 const ROW_H = 30;
 const BAR_H = 22;
-const HEADER_H = 50;
+const HEADER_H = 50; // two header rows
+const HEADER_H3 = 62; // three (with weekday initials)
 const NAME_W = 300; // default name column (with its ⋯ menu); optional columns add to the tasklist's width
 const MIN_COL_W = 48;
 const WIDTHS_KEY = "gd.colwidths";
@@ -92,8 +106,7 @@ function loadWidths(): ColWidths {
   }
   return base;
 }
-const DROP_INSET = 12; // where a ┐ link lands on the successor
-const ARROW = 7;
+const DROP_INSET = 8; // where the first ┐ link lands on the successor: just clear of its rounded corner
 
 /**
  * Apply a bar drag of `b.delta` calendar days. Moves snap the start to a
@@ -113,12 +126,16 @@ function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"
 }
 const dragPreview = (p: Project, b: Parameters<typeof applyDrag>[1]) => edit(p, (d) => void applyDrag(d, b)).project;
 
+/** Copied tasks (⌘C). Module-level, so a copy can be pasted into another project too. */
+let clipboard: Clip | null = null;
+
 /** Optional tasklist columns, after the name. None are shown by default. */
-export type ColumnId = "start" | "duration" | "end" | "owner";
+export type ColumnId = "start" | "duration" | "end" | "progress" | "owner";
 const COLUMNS: { id: ColumnId; label: string; width: number }[] = [
   { id: "start", label: "Start", width: 76 },
   { id: "duration", label: "Duration", width: 64 },
   { id: "end", label: "End", width: 76 },
+  { id: "progress", label: "Progress", width: 72 },
   { id: "owner", label: "Owner", width: 96 },
 ];
 const COLUMNS_KEY = "gd.columns";
@@ -185,7 +202,45 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   }, [weekKey, project, act]);
 
   const [selected, setSelected] = useState<Id | null>(null);
+  // Multi-select: `selected` is the focused row; `extra` the other selected rows
+  // (Shift-click / Shift+↑↓ for a range from `anchor`, ⌘-click to toggle one).
+  const [extra, setExtra] = useState<Set<Id>>(() => new Set());
+  const anchor = useRef<Id | null>(null);
+  const keepExtra = useRef(false); // set just before a setSelected that must keep `extra`
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  /** Focus `id` while keeping the extra rows (the effect below would otherwise drop them). */
+  const focusKeeping = (id: Id | null) => {
+    if (id !== selectedRef.current) keepExtra.current = true;
+    setSelected(id);
+  };
+  useEffect(() => {
+    // Any ordinary selection change (click, Escape, delete…) drops the extra rows.
+    if (keepExtra.current) keepExtra.current = false;
+    else {
+      setExtra((e) => (e.size ? new Set() : e));
+      anchor.current = selected;
+    }
+  }, [selected]);
+  const isSel = (id: Id) => id === selected || extra.has(id);
+  /** Select the visible rows from the anchor to `id` (inclusive), focusing `id`. */
+  const selectRange = useCallback(
+    (id: Id) => {
+      const p = proj.current();
+      if (!p) return;
+      const ids = visibleRows(p).map((r) => r.task.id);
+      const a = ids.indexOf(anchor.current ?? id), b = ids.indexOf(id);
+      if (a < 0 || b < 0) return setSelected(id);
+      setExtra(new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1).filter((x) => x !== id)));
+      focusKeeping(id);
+    },
+    [proj], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const [columns, setColumns] = useState<ColumnId[]>(loadColumns);
+  const addAtEndRef = useRef<() => void>(() => {});
+  // Colour picker (from a row's dot) and progress-handle drag.
+  const [colorPick, setColorPick] = useState<{ id: Id; anchor: DOMRect } | null>(null);
+  const [progDrag, setProgDrag] = useState<{ id: Id; value: number } | null>(null);
   const [columnMenu, setColumnMenu] = useState(false);
   const shownColumns = COLUMNS.filter((c) => columns.includes(c.id));
   const [widths, setWidths] = useState<ColWidths>(loadWidths);
@@ -262,15 +317,21 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
 
   // ---- layout ----------------------------------------------------------------
   const rows = useMemo(() => (project ? visibleRows(project) : []), [project]);
+  const colors = useMemo(() => (project ? taskColors(project) : new Map<Id, string>()), [project]);
+  const cssColor = (id: Id) => ({ ["--c" as string]: colorVar(colors.get(id) ?? "blue") }) as React.CSSProperties;
   const rowIndex = useMemo(() => new Map(rows.map((r, i) => [r.task.id, i])), [rows]);
   const range = useMemo(
     () => timeRange(project ? Object.keys(project.tasks).map((id) => spanOf(project, id)) : [], zoomLevel),
     [project, zoomLevel, workWeek], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const ppd = pxPerDay(zoomLevel, zoomValue);
-  const xOf = useCallback((d: Date) => daysBetween(range.start, d) * ppd, [range.start, ppd]);
-  const scale = useMemo(() => scaleRows(range, zoomLevel), [range, zoomLevel, workWeek]); // eslint-disable-line react-hooks/exhaustive-deps
-  const timelineW = Math.ceil(range.days * ppd);
+  const ppd = pxPerDay(zoomLevel, zoomValue); // width of a working day; days off are narrower
+  const axis = useMemo(() => makeAxis(range.start, range.days, ppd), [range, ppd, workWeek]); // eslint-disable-line react-hooks/exhaustive-deps
+  const axisRef = useRef(axis);
+  axisRef.current = axis;
+  const xOf = useCallback((d: Date) => axis.x(d), [axis]);
+  const scale = useMemo(() => scaleRows(range, zoomLevel, ppd), [range, zoomLevel, ppd, workWeek]); // eslint-disable-line react-hooks/exhaustive-deps
+  const headerH = scale.length === 3 ? HEADER_H3 : HEADER_H;
+  const timelineW = Math.ceil(axis.width);
   const bodyH = rows.length * ROW_H;
 
   /**
@@ -370,6 +431,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
         : mode === "start" ? fullDate(span.start)
         : mode === "end" ? fullDate(addDays(span.end, -1))
         : mode === "duration" ? String(t.duration === 0 && !hasKids(p, id) ? 0 : workdaysBetween(span.start, span.end))
+        : mode === "progress" ? String(Math.round(t.progress * 100))
         : t.text === DEFAULT_TASK_NAME ? "" : t.text;
       setDraft(value);
       setInvalid(null);
@@ -400,6 +462,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       if (mode === "duration") {
         return parseLength(text) ? null : `Can't read "${text.trim()}" as a length (5, 5d, 2w, 3m)`;
       }
+      if (mode === "progress") {
+        const m = /^\s*(\d{1,3})\s*%?\s*$/.exec(text);
+        return m && +m[1] <= 100 ? null : "Progress is a percentage, 0 to 100";
+      }
       const date = parseDate(text);
       if (!date) return `Can't read date "${text.trim()}"`;
       if (mode === "end" && date < spanOf(p, id).start) return "End date is before the task's start date";
@@ -413,6 +479,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       run((d) => {
         const t = d.task(id);
         if (mode === "start") return moveDates(d, id, parseDate(text)!);
+        if (mode === "progress") return setProgress(d, id, parseInt(text, 10) / 100);
         const days =
           mode === "duration"
             ? durationDays(parseLength(text) ?? {}, t.start)
@@ -535,10 +602,35 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       const mod = isMac ? ev.metaKey : ev.ctrlKey;
       const other = isMac ? ev.ctrlKey : ev.metaKey;
       if (editing || other) return;
+      const t = ev.target as HTMLElement | null;
+      const typing = !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+      const k = ev.key.toLowerCase();
+      if (mod && !ev.shiftKey && !ev.altKey && (k === "c" || k === "v") && !typing) {
+        if (k === "c") {
+          const ids = [...extra, ...(selected ? [selected] : [])];
+          const p = proj.current();
+          if (!ids.length || !p) return;
+          ev.preventDefault();
+          clipboard = copyTasks(p, ids);
+          // Also put the names on the system clipboard, indented, for pasting into notes.
+          const depth = (id: Id) => clipboard!.tasks.filter((x) => ancestorsOf(p, id).includes(x.id)).length;
+          void navigator.clipboard?.writeText(clipboard.tasks.map((x) => "  ".repeat(depth(x.id)) + x.text).join("\n")).catch(() => {});
+          toast(`Copied ${clipboard.tasks.length} task${clipboard.tasks.length === 1 ? "" : "s"}`);
+        } else {
+          if (!clipboard) return;
+          ev.preventDefault();
+          const clip = clipboard;
+          const roots = act((d) => pasteTasks(d, clip, selected && d.tasks[selected] ? selected : null)) ?? [];
+          if (roots.length) {
+            setExtra(new Set(roots.slice(0, -1)));
+            focusKeeping(roots[roots.length - 1]); // the pasted tasks end up selected
+          }
+        }
+        return;
+      }
       if (!["Tab", "ArrowUp", "ArrowDown", "Enter", "Escape"].includes(ev.key)) return;
       if (mod && ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
-      const t = ev.target as HTMLElement | null;
-      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      if (typing) return;
       if (ev.key === "Escape") {
         // Popups (calendar, column picker) handle their own Escape first.
         if (!selected || ev.defaultPrevented || document.querySelector(".dp, .gd-colmenu, .project-menu")) return;
@@ -547,10 +639,11 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       }
       if (ev.key === "Enter") {
         // A focused button (toolbar, menu) keeps its own Enter.
-        if (!selected || ev.altKey || ev.shiftKey || t?.closest("button, a")) return;
-        if (!proj.current()?.tasks[selected]) return;
+        if (ev.altKey || ev.shiftKey || t?.closest("button, a")) return;
         ev.preventDefault();
-        startEdit(selected, "name");
+        // Nothing selected: Enter adds a task at the end. Selected: edit its name.
+        if (!selected || !proj.current()?.tasks[selected]) addAtEndRef.current();
+        else startEdit(selected, "name");
         return;
       }
       const up = ev.key === "ArrowUp";
@@ -559,7 +652,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       if (ev.key === "Tab") {
         if (!selected || ev.altKey) return;
         ev.preventDefault();
-        run((d) => (ev.shiftKey ? outdent(d, selected) : indent(d, selected)));
+        // Several selected: they all move a level together (and stay selected).
+        const many = extra.size ? [...extra, selected] : null;
+        run((d) => (many ? (ev.shiftKey ? outdentMany(d, many) : indentMany(d, many)) : ev.shiftKey ? outdent(d, selected) : indent(d, selected)));
       } else if (mod) {
         if (!selected || ev.altKey || ev.shiftKey) return;
         ev.preventDefault();
@@ -574,18 +669,25 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
         const i = selected ? ids.indexOf(selected) : -1;
         // Nothing selected (or hidden in a collapsed summary): ↓ starts at the top, ↑ at the bottom.
         const next = i < 0 ? ids[up ? ids.length - 1 : 0] : ids[Math.max(0, Math.min(ids.length - 1, i + (up ? -1 : 1)))];
-        setSelected(next);
+        if (ev.shiftKey && selected) selectRange(next); // Shift+↑/↓ extends the selection
+        else setSelected(next);
         reveal(next);
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [editing, selected, run, proj, startEdit]);
+  }, [editing, selected, extra, run, proj, startEdit, act, toast, selectRange]);
 
   // ---- tasklist actions -------------------------------------------------------------
   const addAtEnd = () => {
     const id = act((d) => createTask(d, { parentId: null }));
     if (id) startEdit(id, "name", { fresh: true });
+  };
+  addAtEndRef.current = addAtEnd;
+  /** New task right below `id`, at its level, ready to type. */
+  const addBelow = (id: Id) => {
+    const nid = act((d) => createBelow(d, id));
+    if (nid) startEdit(nid, "name", { fresh: true });
   };
 
   const onMenu = async (action: string, id: Id) => {
@@ -619,6 +721,19 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   // ---- tasklist drag-reorder ------------------------------------------------------------
   const onRowPointerDown = (ev: React.PointerEvent, id: Id) => {
     if (ev.button !== 0 || editing?.id === id) return;
+    const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? ev.metaKey : ev.ctrlKey;
+    if (ev.shiftKey) return selectRange(id); // a range: no drag
+    if (mod) {
+      // Toggle one row in or out of the selection.
+      const all = new Set([...extra, ...(selected ? [selected] : [])]);
+      if (all.has(id)) all.delete(id);
+      else all.add(id);
+      const focus = all.has(id) ? id : [...all].pop() ?? null;
+      if (focus) all.delete(focus);
+      setExtra(all);
+      focusKeeping(focus);
+      return;
+    }
     setSelected(id);
     setRowDragBoth({ id, y0: ev.clientY, gap: -1, active: false });
   };
@@ -652,6 +767,29 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   }, [rowDragging, rows, rowIndex, run, proj]);
 
   // ---- timeline: bar drag / resize ---------------------------------------------------------
+  // Drag the little handle on a bar's bottom edge to set its progress (5% steps).
+  const onProgressDown = (ev: React.PointerEvent, id: Id) => {
+    if (ev.button !== 0) return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    setSelected(id);
+    const bar = (ev.currentTarget as HTMLElement).closest(".gd-bar")!.getBoundingClientRect();
+    const valueAt = (x: number) => Math.max(0, Math.min(1, Math.round(((x - bar.left) / bar.width) * 20) / 20));
+    let value = valueAt(ev.clientX);
+    setProgDrag({ id, value });
+    const move = (e: PointerEvent) => {
+      value = valueAt(e.clientX);
+      setProgDrag({ id, value });
+    };
+    const up = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      setProgDrag(null);
+      run((d) => setProgress(d, id, value));
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+  };
   const onBarPointerDown = (ev: React.PointerEvent, id: Id, mode: BarDrag["mode"]) => {
     if (ev.button !== 0) return;
     ev.stopPropagation();
@@ -685,7 +823,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       if (!cur) return;
       const dx = ev.clientX - cur.x0;
       const active = cur.active || Math.abs(dx) > 3;
-      const delta = Math.round(dx / ppd); // whole days at every zoom level
+      // Whole days at every zoom level, measured on the axis (days off are narrower).
+      const left = timelineRef.current?.getBoundingClientRect().left ?? 0;
+      const ax = axisRef.current;
+      const delta = Math.round(ax.at(ev.clientX - left) - ax.at(cur.x0 - left));
       if (active !== cur.active || delta !== cur.delta) {
         const next = { ...cur, active, delta };
         setBarDragBoth(next);
@@ -705,7 +846,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };
-  }, [barDragging, ppd, run, proj]);
+  }, [barDragging, run, proj]);
 
   // ---- timeline: drawing links ------------------------------------------------------------
   const toTimeline = (clientX: number, clientY: number) => {
@@ -736,7 +877,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       const targetId = el?.dataset.barId;
       if (!targetId || targetId === l.source) return;
       const r = el!.getBoundingClientRect();
-      const toEnd = ev.clientX > r.left + r.width / 2;
+      // A diamond is too small to aim at a half: links onto a milestone are to its date.
+      const toEnd = !isMilestone(proj.current()!, targetId) && ev.clientX > r.left + r.width / 2;
       const type: LinkType = l.side === "end" ? (toEnd ? FF : FS) : toEnd ? SF : SS;
       run((d) => addLink(d, l.source, targetId, type));
     };
@@ -761,17 +903,17 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
 
   // The date kept in place on zoom: under the pointer for a pinch, else mid-view.
   const zoomAnchor = useRef<number | null>(null); // px from the timeline's visible left edge
-  const lastZoom = useRef({ ppd, start: range.start });
+  const lastZoom = useRef({ axis, start: range.start });
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const prev = lastZoom.current;
-    lastZoom.current = { ppd, start: range.start };
-    if (!el || (prev.ppd === ppd && prev.start.getTime() === range.start.getTime())) return;
+    lastZoom.current = { axis, start: range.start };
+    if (!el || prev.axis === axis) return;
     const at = zoomAnchor.current ?? (el.clientWidth - listWRef.current) / 2;
     zoomAnchor.current = null;
-    const days = (el.scrollLeft + at) / prev.ppd + daysBetween(range.start, prev.start);
-    el.scrollLeft = Math.max(0, days * ppd - at);
-  }, [ppd, range.start]);
+    const day = prev.axis.at(el.scrollLeft + at) + daysBetween(range.start, prev.start); // day index under the anchor
+    el.scrollLeft = Math.max(0, axis.xAt(day) - at);
+  }, [axis, range.start]);
 
   // Pinch to zoom. Chrome/Edge/Firefox report a trackpad pinch as a wheel
   // event with ctrlKey; Safari sends gesture events with a running scale.
@@ -813,13 +955,14 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   }, [hasProject]);
 
   /** The inline field for whatever is being edited (name, owner or a column cell). */
-  const PLACEHOLDER: Record<EditMode, string> = { name: "Task name...", owner: "Owner...", start: "Start", duration: "Days", end: "End" };
+  const PLACEHOLDER: Record<EditMode, string> = { name: "Task name...", owner: "Owner...", start: "Start", duration: "Days", end: "End", progress: "%" };
   const HINT: Record<EditMode, string> = {
     name: "Add dates with [start, end] or [start, days], e.g. [11/20, 5]",
     owner: "Who owns this task? Enter saves; leave empty to clear.",
     start: "Start date, e.g. 12/1 or Dec 1. Moves the task.",
     duration: "Length: 5 or 5d (days), 2w (weeks), 3m (months)",
     end: "Last day, e.g. 12/5 or Dec 5",
+    progress: "Percent done, 0–100",
   };
   const pickDate = (date: Date) => {
     const e = editing;
@@ -885,13 +1028,14 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   // ---- render -------------------------------------------------------------------------------
   const today = startOfDay(new Date());
   const links = Object.values(project.links);
+  const lanes = dropLanes(links, (id) => barBox(project, id), (id) => isMilestone(project, id)); // link id → x where it drops
 
   return (
     <div className="gd-root" style={{ ["--row-h" as any]: `${ROW_H}px` }}>
     <div className="gd-chart" ref={scrollRef}>
       <div
         className="gd-canvas"
-        style={{ gridTemplateColumns: `${listW}px ${timelineW}px`, gridTemplateRows: `${HEADER_H}px auto` }}
+        style={{ gridTemplateColumns: `${listW}px ${timelineW}px`, gridTemplateRows: `${headerH}px auto` }}
       >
         {/* header: tasklist */}
         <div className="gd-corner">
@@ -934,32 +1078,54 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
         </div>
 
         {/* header: timeline scale */}
-        <div className="gd-scale">
-          {(["top", "bottom"] as const).map((row) => (
-            <div key={row} className={`gd-scale-row ${row}`}>
-              {scale[row].map((c) => (
-                <div
-                  key={c.start.getTime()}
-                  className={`gd-scale-cell${c.weekend ? " weekend" : ""}`}
-                  style={{ left: xOf(c.start), width: c.days * ppd }}
-                >
-                  {c.label}
-                </div>
-              ))}
-            </div>
-          ))}
+        <div className={`gd-scale rows-${scale.length} zoom-${zoomLevel}`}>
+          {scale.map((row) => {
+            // Week view with weekday initials: each week shows its Monday's date over the M,
+            // with the week number centred in the week.
+            const weekDates = zoomLevel === "week" && row.kind === "mid" && scale.length === 3;
+            return (
+              <div key={row.kind} className={`gd-scale-row ${row.kind}`}>
+                {row.cells.map((c) => {
+                  const isToday = row.kind !== "top" && c.days === 1 && c.start.getTime() === today.getTime();
+                  const monday = c.start.getDay() === 1;
+                  return (
+                    <div
+                      key={c.start.getTime()}
+                      className={`gd-scale-cell${c.weekend ? " weekend" : ""}${isToday ? " today" : ""}${monday ? " mon" : ""}${weekDates ? " wk" : ""}`}
+                      style={{ left: xOf(c.start), width: xOf(addDays(c.start, c.days)) - xOf(c.start) }}
+                      title={isToday ? "Today" : undefined}
+                    >
+                      {weekDates ? (
+                        <>
+                          {monday && (
+                            <span className={`wk-date${c.start.getTime() === today.getTime() ? " today" : ""}`} style={{ width: xOf(addDays(c.start, 1)) - xOf(c.start) }}>
+                              {c.start.getDate()}
+                            </span>
+                          )}
+                          <span className="wk-num">{c.label}</span>
+                        </>
+                      ) : (
+                        <span>{c.label}</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
 
         {/* body: tasklist */}
         <div className="gd-tasklist" style={{ minHeight: bodyH }}>
-          {rows.map(({ task: t, level, isSummary }) => {
+          {rows.map(({ task: t, level, isSummary }, rowNo) => {
             const isEditing = editing?.id === t.id;
+            const isLast = rowNo === rows.length - 1;
             return (
               <div
                 key={t.id}
                 data-row-id={t.id}
-                className={`gd-row${selected === t.id ? " selected" : ""}${isSummary ? " summary" : ""}`}
-                style={{ height: ROW_H }}
+                className={`gd-row${isSel(t.id) ? " selected" : ""}${isSummary ? " summary" : ""}`}
+                style={{ height: ROW_H, ...cssColor(t.id) }}
               >
                 <div
                   className="gd-name"
@@ -977,6 +1143,19 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                     >
                       {t.isOpen ? "▾" : "▸"}
                     </button>
+                  ) : isLast ? (
+                    // The last row: hovering left of its dot shows + (new task right below, same level).
+                    <button
+                      type="button"
+                      className="gd-add-below"
+                      title="New task below"
+                      aria-label="New task below"
+                      onPointerDown={(ev) => ev.stopPropagation()}
+                      onDoubleClick={(ev) => ev.stopPropagation()}
+                      onClick={() => addBelow(t.id)}
+                    >
+                      <Icon name="add" />
+                    </button>
                   ) : (
                     <span className="gd-caret-spacer" />
                   )}
@@ -984,7 +1163,15 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                     entryField()
                   ) : (
                     <>
-                      {!isSummary && t.duration === 0 && <span className="gd-ms-mark" title="Milestone" aria-label="Milestone" />}
+                      <button
+                        type="button"
+                        className={`gd-dot${!isSummary && t.duration === 0 ? " ms" : ""}`}
+                        title={`${t.color ? COLOR_NAMES[t.color] : "Auto"} colour: click to change`}
+                        aria-label="Task colour"
+                        onPointerDown={(ev) => ev.stopPropagation()}
+                        onDoubleClick={(ev) => ev.stopPropagation()}
+                        onClick={(ev) => setColorPick({ id: t.id, anchor: ev.currentTarget.getBoundingClientRect() })}
+                      />
                       <span className="gd-text">{t.text}</span>
                       {t.owner && !columns.includes("owner") && <span className="gd-owner" title="Owner">{t.owner}</span>}
                     </>
@@ -996,9 +1183,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                     {([
                       ["delete", "Delete task"],
                       ["owner", "Set owner"],
-                      ["milestone", isSummary ? "A task with subtasks can't be a milestone" : t.duration === 0 ? "Make it a task" : "Make it a milestone"],
                       ["outdent", "Outdent (Shift+Tab)"],
                       ["indent", "Indent (Tab)"],
+                      ["milestone", isSummary ? "A task with subtasks can't be a milestone" : t.duration === 0 ? "Make it a task" : "Make it a milestone"],
                       ["add", "New task below"],
                     ] as const).map(([a, title]) => (
                       <button
@@ -1018,11 +1205,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                 </div>
                 {shownColumns.map((c) => {
                   const span = spanOf(project, t.id);
-                  const derived = isSummary && (c.id === "duration" || c.id === "end"); // follows the subtasks
+                  const derived = isSummary && (c.id === "duration" || c.id === "end" || c.id === "progress"); // follows the subtasks
                   const text =
                     c.id === "start" ? shortDate(span.start)
                     : c.id === "end" ? shortDate(addDays(span.end, -1))
                     : c.id === "duration" ? (!isSummary && t.duration === 0 ? "◆" : `${workdaysBetween(span.start, span.end)}d`)
+                    : c.id === "progress" ? `${Math.round(rollupProgress(project, t.id) * 100)}%`
                     : (t.owner ?? "");
                   return (
                     <div
@@ -1051,6 +1239,13 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
               </div>
             );
           })}
+          {/* The empty space below the last task: hovering shows "+ Add task" (or press Enter). */}
+          <div className="gd-addzone" onPointerDown={(ev) => ev.stopPropagation()}>
+            <button type="button" className="gd-addrow" style={{ height: ROW_H }} title="Add a task (Enter)" onClick={addAtEnd}>
+              <Icon name="add" />
+              <span>Add task</span>
+            </button>
+          </div>
           {rowDrag?.active && <div className="gd-drop-line" style={{ top: rowDrag.gap * ROW_H - 1 }} />}
         </div>
 
@@ -1061,17 +1256,17 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
           style={{ minHeight: bodyH }}
           onPointerDown={() => setSelected(null)}
         >
-          {scale.bottom.map((c) => (
+          {scale[scale.length - 1].cells.map((c) => (
             <div
               key={c.start.getTime()}
               className={`gd-gridline${c.weekend ? " weekend" : ""}`}
-              style={{ left: xOf(c.start), width: c.days * ppd }}
+              style={{ left: xOf(c.start), width: xOf(addDays(c.start, c.days)) - xOf(c.start), height: bodyH }} // stop at the last row
             />
           ))}
           {rows.map((r, i) => (
-            <div key={r.task.id} className={`gd-row-bg${selected === r.task.id ? " selected" : ""}`} style={{ top: i * ROW_H, height: ROW_H }} />
+            <div key={r.task.id} className={`gd-row-bg${isSel(r.task.id) ? " selected" : ""}`} style={{ top: i * ROW_H, height: ROW_H }} />
           ))}
-          <div className="gd-today" style={{ left: xOf(today) }} title="Today" />
+          <div className="gd-today" style={{ left: xOf(today), width: xOf(addDays(today, 1)) - xOf(today), height: bodyH }} title="Today" />
 
           {rows.map(({ task: t, isSummary }) => {
             const b = barBox(project, t.id);
@@ -1081,14 +1276,57 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
               <div
                 key={t.id}
                 data-bar-id={t.id}
-                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${selected === t.id ? " selected" : ""}`}
-                style={{ left: b.left, top: b.top, width: b.width, height: BAR_H }}
+                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}`}
+                style={{ left: b.left, top: b.top, width: b.width, height: BAR_H, ...cssColor(t.id) }}
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
               >
-                {isSummary && <Bracket width={b.width} />}
+                {isSummary && <Bracket width={b.width} done={rollupProgress(project, t.id)} id={t.id} />}
+                {!isSummary && !ms && (() => {
+                  const pct = (progDrag?.id === t.id ? progDrag.value : t.progress) * 100;
+                  return (
+                    <>
+                      <span className={`gd-progress${pct >= 100 ? " full" : ""}`} style={{ width: `${pct}%` }} />
+                      <span
+                        className={`gd-progress-handle${progDrag?.id === t.id ? " dragging" : ""}`}
+                        style={{ left: `${pct}%` }}
+                        title="Drag to set progress"
+                        onPointerDown={(ev) => onProgressDown(ev, t.id)}
+                      />
+                      {progDrag?.id === t.id && (
+                        <span className="gd-progress-tip" style={{ left: `${pct}%` }}>
+                          {Math.round(pct)}%
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
                 {ms && <span className="gd-diamond" />}
-                <span className="gd-bar-text">{t.text}</span>
+                {(() => {
+                  const done = isDone(project, t.id);
+                  return (
+                    // The name beside the bar, with a done checkbox to its left (shown on hover, or when ticked).
+                    <span className="gd-bar-text" onPointerDown={(ev) => ev.stopPropagation()}>
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={done}
+                        className={`gd-check${done ? " on" : ""}`}
+                        title={done ? "Done: click to restore its progress" : "Mark done (100%)"}
+                        aria-label={done ? "Mark not done" : "Mark done"}
+                        onDoubleClick={(ev) => ev.stopPropagation()}
+                        onClick={() => act((d) => setDone(d, t.id, !done))}
+                      >
+                        {done && (
+                          <svg viewBox="0 0 12 12" aria-hidden="true">
+                            <path d="M2.5 6.2 5 8.6l4.6-5" />
+                          </svg>
+                        )}
+                      </button>
+                      <span className="gd-label">{t.text}</span>
+                    </span>
+                  );
+                })()}
                 {flash?.id === t.id && (
                   <span key={flash.key} className={`gd-flash ${flash.side}`} onAnimationEnd={() => setFlash(null)}>
                     {flash.text}
@@ -1116,7 +1354,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
               const s = barBox(project, l.source);
               const t = barBox(project, l.target);
               if (!s || !t) return null;
-              const { d, head } = linkPath(l.type, s, t);
+              const { d, head } = linkPath(l.type, s, t, isMilestone(project, l.target), lanes.get(l.id));
               return (
                 <g
                   key={l.id}
@@ -1130,7 +1368,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                   <title>{`${project.tasks[l.source]?.text} → ${project.tasks[l.target]?.text} (double-click to delete)`}</title>
                   <path d={d} className="gd-link-hit" />
                   <path d={d} className="gd-link-line" />
-                  <polygon points={head} className="gd-link-head" />
+                  <polyline points={head} className="gd-link-head" />
                 </g>
               );
             })}
@@ -1158,6 +1396,18 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
         }}
       />
     )}
+    {colorPick && project.tasks[colorPick.id] && (
+      <ColorPicker
+        own={project.tasks[colorPick.id].color}
+        anchor={colorPick.anchor}
+        onPick={(key) => {
+          const id = colorPick.id;
+          setColorPick(null);
+          act((d) => setColor(d, id, key));
+        }}
+        onClose={() => setColorPick(null)}
+      />
+    )}
     <div className="gd-toasts" aria-live="polite">
       {toasts.map((t) => (
         <div key={t.id} className="gd-toast">{t.text}</div>
@@ -1174,7 +1424,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
  * both its sides slope back in to meet the bar, where the corners are rounded
  * inside and out.
  */
-function Bracket({ width }: { width: number }) {
+function Bracket({ width, done = 0, id = "" }: { width: number; done?: number; id?: string }) {
   const w = Math.max(width, 24), t = 5, h = 15;
   const flare = 4; // how far in from the tip the outer side meets the bar
   const INNER_ANGLE = 50; // inner side's slope, degrees from horizontal
@@ -1195,7 +1445,11 @@ function Bracket({ width }: { width: number }) {
   ].join(" ");
   return (
     <svg className="gd-bracket" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+      <clipPath id={`bk-${id}`}>
+        <path d={d} />
+      </clipPath>
       <path d={d} />
+      {done > 0 && <rect className="done" x="0" y="0" width={w * done} height={h} clipPath={`url(#bk-${id})`} />}
     </svg>
   );
 }
@@ -1224,27 +1478,81 @@ type Box = { left: number; right: number; top: number; bottom: number; mid: numb
  * up) onto the successor just inside its left edge. Other types use simple
  * elbows into the relevant end.
  */
-function linkPath(type: LinkType, s: Box, t: Box): { d: string; head: string } {
-  if (type === FS) {
-    const x1 = s.right, y1 = s.mid;
-    const xd = t.left + Math.min(DROP_INSET, t.width / 2);
+/** Space between the vertical lanes of arrows dropping onto the same bar. */
+const LANE_GAP = 10; // wider than an arrowhead, so heads never overlap
+
+/**
+ * Where each vertical-dropping link (finish-to-start, or anything into a
+ * milestone) comes down onto its target. Several onto one bar get their own
+ * lanes so each line stays visible, ordered so none cross: the source nearest
+ * the target takes the leftmost lane, and each source further up (or down)
+ * the next lane to the right, so its vertical passes to the right of where
+ * the nearer lines end. Into a milestone, the lanes fan around its point.
+ */
+function dropLanes(
+  links: { id: string; source: Id; target: Id; type: LinkType }[],
+  box: (id: Id) => Box | null,
+  milestone: (id: Id) => boolean,
+): Map<string, number> {
+  const groups = new Map<string, { id: string; dist: number }[]>();
+  for (const l of links) {
+    const ms = milestone(l.target);
+    if (l.type !== FS && !ms) continue;
+    const s = box(l.source), t = box(l.target);
+    if (!s || !t) continue;
     const down = t.top >= s.top;
-    const tip = down ? t.top : t.bottom;
-    const shaft = down ? tip - ARROW : tip + ARROW;
+    const key = `${l.target}|${down ? "d" : "u"}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push({ id: l.id, dist: Math.abs(t.mid - s.mid) });
+  }
+  const out = new Map<string, number>();
+  for (const [key, g] of groups) {
+    const t = box(key.split("|")[0])!;
+    g.sort((a, b) => a.dist - b.dist); // nearest first = leftmost
+    if (milestone(key.split("|")[0])) {
+      const gap = Math.min(7, (t.width * 0.7) / Math.max(1, g.length - 1));
+      g.forEach((x, k) => out.set(x.id, t.left + t.width / 2 + (k - (g.length - 1) / 2) * gap));
+      continue;
+    }
+    const first = t.left + Math.min(DROP_INSET, t.width / 2);
+    const room = Math.max(0, t.right - 4 - first);
+    const gap = g.length > 1 ? Math.min(LANE_GAP, room / (g.length - 1)) : 0;
+    g.forEach((x, k) => out.set(x.id, first + k * gap));
+  }
+  return out;
+}
+
+/** Open (line-drawn) arrowhead: a chevron with its point at (x, y), pointing `dir`. */
+function chevron(x: number, y: number, dir: "down" | "up" | "left" | "right"): string {
+  const a = 3.5, b = 5; // half-width, length
+  if (dir === "down") return `${x - a},${y - b} ${x},${y} ${x + a},${y - b}`;
+  if (dir === "up") return `${x - a},${y + b} ${x},${y} ${x + a},${y + b}`;
+  if (dir === "right") return `${x - b},${y - a} ${x},${y} ${x - b},${y + a}`;
+  return `${x + b},${y - a} ${x},${y} ${x + b},${y + a}`;
+}
+
+function linkPath(type: LinkType, s: Box, t: Box, toMilestone = false, dropX?: number): { d: string; head: string } {
+  if (type === FS || toMilestone) {
+    // Into a milestone, every link type drops onto the diamond.
+    const x1 = type === SS || type === SF ? s.left : s.right, y1 = s.mid;
+    const xd = dropX ?? (toMilestone ? t.left + t.width / 2 : t.left + Math.min(DROP_INSET, t.width / 2));
+    const down = t.top >= s.top;
+    // A diamond's edge drops away from its point, so an off-centre lane lands lower on it.
+    const edge = toMilestone ? Math.abs(xd - (t.left + t.width / 2)) : 0;
+    const tip = down ? t.top + edge : t.bottom - edge;
+    const end = down ? tip - 0.75 : tip + 0.75; // stop at the chevron's point (stroke width)
     return {
-      d: rounded([[x1, y1], [xd, y1], [xd, shaft]]),
-      head: `${xd - 5},${shaft} ${xd + 5},${shaft} ${xd},${tip}`,
+      d: rounded([[x1, y1], [xd, y1], [xd, end]]),
+      head: chevron(xd, tip, down ? "down" : "up"),
     };
   }
   const fromX = type === SS || type === SF ? s.left : s.right;
   const toX = type === SS || type === FS ? t.left : t.right;
   const intoLeft = type === SS; // arrow enters from the left (pointing right)
   const out = type === SS || type === SF ? Math.min(fromX, toX) - 12 : Math.max(fromX, toX) + 12;
-  const tipX = toX;
-  const shaftX = intoLeft ? tipX - ARROW : tipX + ARROW;
   return {
-    d: rounded([[fromX, s.mid], [out, s.mid], [out, t.mid], [shaftX, t.mid]]),
-    head: `${shaftX},${t.mid - 5} ${shaftX},${t.mid + 5} ${tipX},${t.mid}`,
+    d: rounded([[fromX, s.mid], [out, s.mid], [out, t.mid], [toX, t.mid]]),
+    head: chevron(toX, t.mid, intoLeft ? "right" : "left"),
   };
 }
 

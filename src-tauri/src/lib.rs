@@ -25,6 +25,24 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/0003_task_planned_start.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 4,
+            description: "tasks.color",
+            sql: include_str!("../migrations/0004_task_color.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 5,
+            description: "tasks.progress_before",
+            sql: include_str!("../migrations/0005_task_progress_before.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 6,
+            description: "tasks.done_snapshot",
+            sql: include_str!("../migrations/0006_task_done_snapshot.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

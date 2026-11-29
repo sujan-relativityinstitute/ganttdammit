@@ -21,10 +21,16 @@ export interface TaskRow {
   planned_start?: string | null;
   duration: number;
   progress: number;
+  /** Progress before the done checkbox was ticked (restored on untick); null otherwise. */
+  progress_before?: number | null;
+  /** JSON: a ticked summary's snapshot of its tasks, restored when unticked. */
+  done_snapshot?: string | null;
   sort_order: number;
   is_open: boolean;
   /** Who's responsible. Free text for now (a user id once multi-user exists). */
   owner: string | null;
+  /** Palette key chosen for the task, or null to follow its phase (rows before colours: missing). */
+  color?: string | null;
   created_at: string;
   updated_at: string;
 }

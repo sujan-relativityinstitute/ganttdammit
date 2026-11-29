@@ -29,10 +29,19 @@ export interface Task {
    */
   planned: Date;
   duration: number; // working days; 0 = a milestone (a point in time at the end of its start day)
-  progress: number;
+  progress: number; // 0..1; a summary's is rolled up from its subtasks (see rollupProgress)
+  /** Progress before it was ticked done, restored when unticked; null when not ticked via the checkbox. */
+  progressBefore: number | null;
+  /**
+   * On a summary ticked done: every plain task inside as it was at that moment
+   * (progress `p`, its own tick memory `b`), restored when the summary is unticked.
+   */
+  doneSnapshot: Record<Id, { p: number; b: number | null }> | null;
   sortOrder: number;
   isOpen: boolean;
   owner: string | null;
+  /** Palette key ("blue", "teal", …) chosen for this task, or null to follow its phase. */
+  color: string | null;
 }
 
 export interface Link {
@@ -115,6 +124,30 @@ export function spanOf(p: Project, id: Id): { start: Date; end: Date } {
   }
   return { start: start!, end: end! };
 }
+
+/**
+ * Progress shown for a task: its own for a plain task; for a summary, its
+ * subtasks' progress weighted by their working-day length.
+ */
+export function rollupProgress(p: Project, id: Id): number {
+  if (!hasChildren(p, id)) return p.tasks[id]?.progress ?? 0;
+  let done = 0, total = 0;
+  for (const c of descendantsOf(p, id)) {
+    if (hasChildren(p, c)) continue;
+    const t = p.tasks[c];
+    const w = t.duration; // milestones (0) carry no weight
+    done += w * t.progress;
+    total += w;
+  }
+  return total ? done / total : 0;
+}
+
+/** Every plain task under `id` (or `id` itself if it has no subtasks). */
+export const leavesOf = (p: Project, id: Id): Id[] =>
+  hasChildren(p, id) ? descendantsOf(p, id).filter((c) => !hasChildren(p, c)) : [id];
+
+/** Done = 100%: a plain task, or every plain task in a summary. */
+export const isDone = (p: Project, id: Id) => leavesOf(p, id).every((c) => p.tasks[c]?.progress === 1);
 
 export interface Row {
   task: Task;

@@ -93,21 +93,86 @@ function cells(start: Date, end: Date, next: (d: Date) => Date, first: (d: Date)
   return out;
 }
 
-export function scaleRows(range: { start: Date; end: Date }, level: ZoomLevel): { top: ScaleCell[]; bottom: ScaleCell[] } {
+/** Weekday initials, index = getDay(). */
+const DOW = ["S", "M", "T", "W", "T", "F", "S"];
+/** In Week view, weekday initials appear once a working day is at least this wide (px). */
+export const WEEK_DOW_MIN_PPD = 18;
+
+export interface ScaleRow {
+  kind: "top" | "mid" | "dow";
+  cells: ScaleCell[];
+}
+
+/**
+ * Header rows, top to bottom. Day view: month · day number · weekday initial.
+ * Week view: month · week number, plus weekday initials once zoomed in enough.
+ * Month view: year · month.
+ */
+export function scaleRows(range: { start: Date; end: Date }, level: ZoomLevel, ppd = 0): ScaleRow[] {
   const { start, end } = range;
   const month = (d: Date) => new Date(d.getFullYear(), d.getMonth() + 1, 1);
   const year = (d: Date) => new Date(d.getFullYear() + 1, 0, 1);
+  const days = (label: (d: Date) => string) => {
+    const c = cells(start, end, (d) => addDays(d, 1), startOfDay, label);
+    c.forEach((x) => (x.weekend = !isWorkday(x.start))); // non-working days (Preferences): narrow + shaded
+    return c;
+  };
   if (level === "month") {
-    return {
-      top: cells(start, end, year, (d) => new Date(d.getFullYear(), 0, 1), (d) => String(d.getFullYear())),
-      bottom: cells(start, end, month, startOfMonth, (d) => MONTHS[d.getMonth()]),
-    };
+    return [
+      { kind: "top", cells: cells(start, end, year, (d) => new Date(d.getFullYear(), 0, 1), (d) => String(d.getFullYear())) },
+      { kind: "mid", cells: cells(start, end, month, startOfMonth, (d) => MONTHS[d.getMonth()]) },
+    ];
   }
-  const top = cells(start, end, month, startOfMonth, (d) => `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`);
+  const top: ScaleRow = { kind: "top", cells: cells(start, end, month, startOfMonth, (d) => `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`) };
   if (level === "week") {
-    return { top, bottom: cells(start, end, (d) => addDays(d, 7), startOfWeek, (d) => `W${isoWeek(d)}`) };
+    const rows: ScaleRow[] = [top, { kind: "mid", cells: cells(start, end, (d) => addDays(d, 7), startOfWeek, (d) => `W${isoWeek(d)}`) }];
+    if (ppd >= WEEK_DOW_MIN_PPD) rows.push({ kind: "dow", cells: days((d) => DOW[d.getDay()]) });
+    return rows;
   }
-  const bottom = cells(start, end, (d) => addDays(d, 1), startOfDay, (d) => String(d.getDate()));
-  bottom.forEach((c) => (c.weekend = !isWorkday(c.start))); // shaded: non-working days (Preferences)
-  return { top, bottom };
+  return [top, { kind: "mid", cells: days((d) => String(d.getDate())) }, { kind: "dow", cells: days((d) => DOW[d.getDay()]) }];
+}
+
+/** Days off are drawn at this fraction of a working day's width. */
+export const DAY_OFF_WIDTH = 0.45;
+
+/**
+ * The timeline's date ↔ x mapping. Working days are `ppd` wide, days off
+ * (Preferences) narrower, so the chart spends its width on working time.
+ */
+export interface Axis {
+  /** x of a date's left edge (local midnight). */
+  x(d: Date): number;
+  /** x of a (fractional) day index from the range start. */
+  xAt(i: number): number;
+  /** Fractional day index at x (inverse of xAt). */
+  at(x: number): number;
+  width: number;
+}
+
+export function makeAxis(start: Date, days: number, ppd: number): Axis {
+  const w: number[] = [];
+  const cum: number[] = [0];
+  for (let i = 0; i < days; i++) {
+    w.push(isWorkday(addDays(start, i)) ? ppd : ppd * DAY_OFF_WIDTH);
+    cum.push(cum[i] + w[i]);
+  }
+  const width = cum[days];
+  const xAt = (i: number) => {
+    if (i <= 0) return i * ppd;
+    if (i >= days) return width + (i - days) * ppd;
+    const k = Math.floor(i);
+    return cum[k] + (i - k) * w[k];
+  };
+  const at = (x: number) => {
+    if (x <= 0) return x / ppd;
+    if (x >= width) return days + (x - width) / ppd;
+    let lo = 0, hi = days - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (cum[mid] <= x) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + (x - cum[lo]) / w[lo];
+  };
+  return { x: (d) => xAt(daysBetween(start, d)), xAt, at, width };
 }

@@ -7,10 +7,12 @@ import {
   FS,
   hasChildren,
   isAncestor,
+  leavesOf,
   spanOf,
   startOfDay,
   type Id,
   type LinkType,
+  type Project,
   type Task,
 } from "./project";
 import { enforce, linkProblem, relax, type EnforceResult } from "./schedule";
@@ -47,9 +49,12 @@ export function createTask(
     planned: nextWorkday(startOfDay(opts.start ?? new Date())),
     duration: DEFAULT_DURATION,
     progress: 0,
+    progressBefore: null,
+    doneSnapshot: null,
     sortOrder: index,
     isOpen: true,
     owner: null,
+    color: null,
   });
   order.splice(index, 0, id);
   d.setOrder(order);
@@ -137,6 +142,48 @@ export function indent(d: Draft, id: Id): OpResult {
   return moveTo(d, id, newParent, siblings(d, newParent).length);
 }
 
+/** The selected tasks that aren't inside another selected task, in outline order. */
+function selectionRoots(d: Draft, ids: Iterable<Id>): Id[] {
+  const set = new Set([...ids].filter((id) => d.tasks[id]));
+  const out: Id[] = [];
+  const walk = (parent: Id | null) => {
+    for (const t of childrenOf(d.project, parent)) {
+      if (set.has(t.id)) out.push(t.id); // its subtree moves with it
+      else walk(t.id);
+    }
+  };
+  walk(null);
+  return out;
+}
+
+/**
+ * Tab on several tasks: each moves under the nearest *unselected* task above
+ * it at its level, so a selected run lands together, in order, in one parent.
+ */
+export function indentMany(d: Draft, ids: Iterable<Id>): OpResult {
+  const roots = selectionRoots(d, ids);
+  const set = new Set(roots);
+  let last: OpResult = {}, moved = 0;
+  for (const id of roots) {
+    const t = d.task(id);
+    const sibs = siblings(d, t.parentId);
+    const above = sibs.slice(0, sibs.indexOf(id)).reverse().find((s) => !set.has(s));
+    if (!above) continue;
+    last = moveTo(d, id, above, siblings(d, above).length);
+    moved++;
+  }
+  return moved ? last : { error: "Nothing above to indent under." };
+}
+
+/** Shift+Tab on several tasks: each moves out one level, keeping their order. */
+export function outdentMany(d: Draft, ids: Iterable<Id>): OpResult {
+  // Bottom-up, so each lands just below its old parent above the ones already moved.
+  const roots = selectionRoots(d, ids).filter((id) => d.task(id).parentId).reverse();
+  let last: OpResult = {};
+  for (const id of roots) last = outdent(d, id);
+  return roots.length ? last : { error: "Already at the top level." };
+}
+
 /** Move `id` out one level, to just below its current parent. */
 export function outdent(d: Draft, id: Id): OpResult {
   const t = d.task(id);
@@ -179,6 +226,59 @@ export function setMilestone(d: Draft, id: Id, on: boolean): OpResult {
   if ((t.duration === 0) === on) return {};
   d.updateTask(id, { duration: on ? 0 : 1 });
   return relax(d, [id]);
+}
+
+/** Set a plain task's progress (0..1, whole percents). Summaries roll up from their subtasks. */
+export function setProgress(d: Draft, id: Id, progress: number): OpResult {
+  if (hasChildren(d.project, id)) return { error: "A summary's progress comes from its subtasks." };
+  // A value set by hand is the new truth: forget what a tick would have restored.
+  d.updateTask(id, { progress: Math.max(0, Math.min(1, Math.round(progress * 100) / 100)), progressBefore: null });
+  return {};
+}
+
+/**
+ * The done checkbox.
+ *
+ * A plain task: ticking remembers its progress and sets 100%; unticking puts
+ * that back (0% if it was never ticked, e.g. set to 100% by hand).
+ *
+ * A summary: ticking sets every plain task inside to 100% and keeps a
+ * snapshot of each as it was at that moment, including its own tick memory,
+ * on the summary. Unticking restores that snapshot, so tasks that were already
+ * ticked stay ticked and the rest get their earlier progress back. A task
+ * changed by hand since (no longer 100%) keeps its new value. Nested summaries
+ * keep their own snapshots.
+ */
+export function setDone(d: Draft, id: Id, done: boolean) {
+  const leaves = leavesOf(d.project, id);
+  const summary = hasChildren(d.project, id);
+  if (done) {
+    if (summary) {
+      const snap: Record<Id, { p: number; b: number | null }> = {};
+      for (const c of leaves) snap[c] = { p: d.task(c).progress, b: d.task(c).progressBefore };
+      d.updateTask(id, { doneSnapshot: snap });
+    }
+    for (const c of leaves) {
+      const t = d.task(c);
+      if (t.progress === 1) continue; // already done: keep its own memory
+      d.updateTask(c, { progressBefore: t.progressBefore ?? t.progress, progress: 1 });
+    }
+    return;
+  }
+  const snap = summary ? d.task(id).doneSnapshot : null;
+  if (summary) d.updateTask(id, { doneSnapshot: null });
+  for (const c of leaves) {
+    const t = d.task(c);
+    if (t.progress !== 1) continue; // changed by hand since: keep it
+    const s = snap?.[c];
+    if (s) d.updateTask(c, { progress: s.p, progressBefore: s.b });
+    else d.updateTask(c, { progress: t.progressBefore ?? 0, progressBefore: null });
+  }
+}
+
+/** Set a task's colour (palette key), or null to follow its phase. */
+export function setColor(d: Draft, id: Id, color: string | null) {
+  d.updateTask(id, { color });
 }
 
 export function setOwner(d: Draft, id: Id, owner: string) {
@@ -251,4 +351,75 @@ export function moveBefore(d: Draft, id: Id, beforeId: Id | null): OpResult {
   const before = d.task(beforeId);
   const order = siblings(d, before.parentId).filter((x) => x !== id);
   return moveTo(d, id, before.parentId, order.indexOf(beforeId));
+}
+
+// ---- copy / paste -----------------------------------------------------------------------
+
+/** A copied set of tasks: snapshots in outline order, plus the links among them. */
+export interface Clip {
+  tasks: Task[];
+  links: { source: Id; target: Id; type: LinkType; lag: number }[];
+}
+
+/**
+ * Copy `ids` (a selected super-task brings everything inside it). Only links
+ * between copied tasks are kept; links to or from anything else are dropped.
+ */
+export function copyTasks(p: Project, ids: Iterable<Id>): Clip {
+  const take = new Set<Id>();
+  for (const id of ids) {
+    if (!p.tasks[id]) continue;
+    take.add(id);
+    for (const c of descendantsOf(p, id)) take.add(c);
+  }
+  // Outline order, so pasting keeps the same sequence and nesting.
+  const order: Id[] = [];
+  const walk = (parent: Id | null) => {
+    for (const t of childrenOf(p, parent)) {
+      if (take.has(t.id)) order.push(t.id);
+      walk(t.id);
+    }
+  };
+  walk(null);
+  return {
+    tasks: order.map((id) => ({ ...p.tasks[id] })),
+    links: Object.values(p.links)
+      .filter((l) => take.has(l.source) && take.has(l.target))
+      .map(({ source, target, type, lag }) => ({ source, target, type, lag })),
+  };
+}
+
+/**
+ * Paste a Clip right after `afterId`, as its siblings (at the end of the top
+ * level when null). Copied tasks keep their nesting, dates, lengths, colours,
+ * owners and progress; links among them are recreated. Returns the new ids
+ * of the pasted top-level tasks.
+ */
+export function pasteTasks(d: Draft, clip: Clip, afterId: Id | null): Id[] {
+  if (!clip.tasks.length) return [];
+  const inClip = new Set(clip.tasks.map((t) => t.id));
+  const idMap = new Map(clip.tasks.map((t) => [t.id, newId()])); // old id → new id
+  const after = afterId && d.tasks[afterId] ? d.task(afterId) : null;
+  const parent = after ? after.parentId : null;
+  const order = siblings(d, parent);
+  let at = after ? order.indexOf(after.id) + 1 : order.length;
+  const roots: Id[] = [];
+  for (const t of clip.tasks) {
+    const isRoot = !t.parentId || !inClip.has(t.parentId);
+    const id = idMap.get(t.id)!;
+    // A ticked summary's snapshot names the originals' ids: copies start without one.
+    d.putTask({ ...t, id, parentId: isRoot ? parent : idMap.get(t.parentId!)!, doneSnapshot: null });
+    if (isRoot) {
+      order.splice(at++, 0, id);
+      roots.push(id);
+    }
+  }
+  d.setOrder(order);
+  if (parent) d.updateTask(parent, { isOpen: true });
+  for (const l of clip.links) {
+    const source = idMap.get(l.source), target = idMap.get(l.target);
+    if (source && target) d.putLink({ id: newId(), source, target, type: l.type, lag: l.lag });
+  }
+  enforce(d, [...idMap.values()]);
+  return roots;
 }

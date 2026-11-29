@@ -1,0 +1,77 @@
+# GanttDammit roadmap
+
+A running list of planned features, checked off as they ship. The guiding goal: **a first-draft Gantt at the speed of thought**, with minimal clicks, no popups, and presentation-ready output, for one person building the plan. No collaboration features. Sold as a $5 one-time app (Mac App Store, Microsoft Store, Play Store).
+
+`[x]` done · `[~]` in progress · `[ ]` planned
+
+## Done
+- [x] Quick entry: type a name, `[start, end|length]` anywhere in it; Enter adds the next row, Escape ends the list
+- [x] Typed lists chain: each row follows the previous one with a dependency
+- [x] Super-tasks and subtasks: Tab / Shift+Tab, drag to reorder, collapse
+- [x] Dependencies (FS/SS/FF/SF + lag), enforced: dependents are pushed later, follow back when freed, and never pulled before where you put them
+- [x] Drag bars to move, edges to resize, end strips to link; the date flashes as it settles
+- [x] 30-step undo / redo
+- [x] Row ⋯ menu: delete, owner, outdent, indent, milestone, add below
+- [x] Optional columns (Start, Duration, End, Owner): resizable, editable in place, calendar picker for dates
+- [x] Day / Week / Month scales, zoom slider, trackpad pinch, remembered zoom
+- [x] Light and dark themes; bundled Roboto font; logo and wordmark
+- [x] Keyboard: ↑/↓ select, ⌘↑/⌘↓ move, Enter edit, Escape clear, Tab indent
+- [x] Working-day calendar (Mon–Fri default, set in Preferences): durations and lags count working days
+- [x] Milestones: zero-duration ◆, `[0]` in quick entry, row-menu toggle, links drop onto the point
+- [x] Colour by phase: each top-level group gets a hue, tasks and milestones inherit it, per-task override from the dot in the tasklist
+- [x] Progress: soft tint for the remaining work and full colour for the done part, drag handle, Progress column, groups roll up from their subtasks
+- [x] Header: weekday initials, days off narrower (45%), today chip and today column; Week view shows initials when zoomed in
+- [x] Done checkbox beside each name on the timeline: tick = 100%, untick restores; groups tick every task inside and restore each
+- [x] Quicker, on-theme hover notes (0.4s)
+- [x] Several arrows into one bar get separate lanes, never crossing; open (line) arrowheads
+- [x] Multi-select (Shift-click, ⌘-click, Shift+↑/↓); Tab / Shift+Tab on all of them; ⌘C / ⌘V copy and paste with internal links kept
+
+## Now
+- (next batch to pick from below)
+
+## Next: UI and UX polish
+- [ ] Logo colour (options shown; awaiting a pick)
+- [ ] Summary rows as shaded bands across tasklist and timeline, with spacing between top-level groups
+- [x] "Add a task…" row below the last task (on hover), a + left of the last task's dot, Enter adds when nothing is selected
+- [ ] Hover tooltip on bars: dates and length
+- [ ] Link drawing highlights valid drop targets as you drag
+- [ ] Planned Start / Planned End columns (spot drift; we already store planned dates)
+- [ ] Pin a milestone's date so dependencies can't push it
+- [ ] Sort a group by start date
+- [ ] Drag column headings to reorder them
+- [ ] Search (⌘F): highlight or filter matching tasks
+- [ ] Command palette (⌘K)
+- [ ] Fit project to screen
+- [ ] Group rows show total duration
+- [ ] Bulk shift a multi-selection (e.g. slide a phase two weeks); delete several at once
+- [ ] Holidays (specific days off) in Preferences
+- [ ] Owner initials chip after each bar
+- [ ] Owner workload heatmap: one row per owner and one cell per day, coloured by load, to spot overbooking
+
+## Output (the presentation half)
+- [ ] Export PNG / SVG / PDF, presentation-proportioned, light and dark
+- [ ] Print / fit to pages
+- [ ] Self-contained interactive HTML export
+- [ ] Calendar (.ics) export of milestones
+
+## Interchange
+- [ ] Paste-to-timeline: indented bullet lists and spreadsheet rows become tasks
+- [ ] MS Project XML (MSPDI) export, then import
+- [ ] CSV / Excel export
+
+## Planning depth
+- [ ] Critical path highlight
+- [ ] Baselines: planned vs. actual ghost bars
+- [ ] Slipping-task highlight (past end and not done)
+- [ ] Task notes
+
+## The app (before launch)
+- [ ] Revive the Tauri desktop app (Mac, Windows; Android / iOS later)
+- [ ] Real `.gantt` files: open and save anywhere, safe (atomic) saving, autosave and backups
+- [ ] Shared-drive use, one person at a time: lock file ("opened by …"), conflict check before saving
+- [ ] Store builds and purchase (Mac App Store, Microsoft Store, Play Store)
+
+## Not doing
+- Real-time collaboration, accounts, comments, client portals, notifications
+- Board / calendar / RACI views, cost tracking, procurement
+- Built-in AI generator (maybe later, never required)

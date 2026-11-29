@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setWorkWeek } from "./calendar";
+
+// These tests count calendar days: every day is a working day here (calendar.test.ts covers Mon–Fri).
+beforeEach(() => setWorkWeek([true, true, true, true, true, true, true]));
 import {
   addLink,
   deleteLink,

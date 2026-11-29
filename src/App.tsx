@@ -7,6 +7,7 @@ import { confirmDialog } from "./confirm";
 import { ProjectPicker } from "./ProjectPicker";
 import { Icon } from "./chart/icons";
 import { ThemeToggle } from "./ThemeToggle";
+import { Preferences, loadWorkWeek } from "./Preferences";
 import "./App.css";
 import logo from "../logo.svg";
 
@@ -61,6 +62,7 @@ export default function App() {
     setZoom(z.level);
     setZoomValue(z.value);
   }, []);
+  const [workWeek, setWorkWeekState] = useState(loadWorkWeek); // also applies it to the scheduling maths
   const [error, setError] = useState<string | null>(null);
   const [chartApi, setChartApi] = useState<ChartApi | null>(null);
   const [history, setHistory] = useState({ canUndo: false, canRedo: false });
@@ -173,6 +175,7 @@ export default function App() {
         <button onClick={onImport}>Import…</button>
         <button onClick={onExport} disabled={!current}>Export…</button>
         <span className="spacer" />
+        <Preferences workWeek={workWeek} onChange={setWorkWeekState} />
         <ThemeToggle />
 
         <div className="zoom-control">
@@ -212,6 +215,7 @@ export default function App() {
             zoomLevel={zoom}
             zoomValue={zoomValue}
             onPinch={onPinch}
+            workWeek={workWeek}
             onError={report}
             onReady={setChartApi}
             onHistory={setHistory}

@@ -20,6 +20,7 @@
   --bar: #4f7cf7;
   --bar-text: #fff;
   --summary: #23b46d;
+  --milestone: #3d4752; /* dark slate diamonds */
   --bracket: #a3acb6;
   --bracket-selected: #6e7781;
   --task-label: #8c959f;
@@ -56,6 +57,7 @@
     --bar: #4a7cf0;
     --bar-text: #fff;
     --summary: #2ea86a;
+    --milestone: #aeb8c2;
     --bracket: #5d6772;
     --bracket-selected: #8b949e;
     --task-label: #7d8590;
@@ -85,6 +87,7 @@
   --bar: #4a7cf0;
   --bar-text: #fff;
   --summary: #2ea86a;
+  --milestone: #aeb8c2;
   --bracket: #5d6772;
   --bracket-selected: #8b949e;
   --task-label: #7d8590;
@@ -204,3 +207,19 @@ html, body, #root { height: 100%; margin: 0; }
 .theme-toggle.dark .sun { transform: none; opacity: 1; }
 .theme-toggle.dark .moon { transform: rotate(90deg) scale(0.4); opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .theme-toggle svg { transition: none; } }
+
+/* Preferences: ⚙ button + panel */
+.prefs { position: relative; display: inline-flex; }
+.prefs-panel {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 270px; padding: 12px;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 28px var(--shadow); font-size: 12px;
+}
+.prefs-title { font-weight: 600; font-size: 13px; margin-bottom: 10px; }
+.prefs-label { color: var(--muted); margin-bottom: 6px; }
+.prefs-days { display: flex; gap: 4px; }
+.toolbar .prefs-days button {
+  flex: 1; padding: 5px 0; font-size: 11px; border-radius: 6px; color: var(--muted);
+}
+.toolbar .prefs-days button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.prefs-note { margin: 10px 0 0; color: var(--muted); line-height: 1.45; }

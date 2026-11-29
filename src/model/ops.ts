@@ -1,9 +1,7 @@
 import { durationDays, type ParsedEntry } from "../entry/parseEntry";
 import { newId } from "../data/types";
 import {
-  addDays,
   childrenOf,
-  daysBetween,
   descendantsOf,
   Draft,
   FS,
@@ -16,6 +14,7 @@ import {
   type Task,
 } from "./project";
 import { enforce, linkProblem, relax, type EnforceResult } from "./schedule";
+import { addWorkdays, nextWorkday, workdaysBetween, workdaysThrough } from "./calendar";
 
 /**
  * Every change the UI can make, as functions on a Draft. Each one leaves the
@@ -44,8 +43,8 @@ export function createTask(
     id,
     parentId: opts.parentId,
     text: DEFAULT_TASK_NAME,
-    start: startOfDay(opts.start ?? new Date()),
-    planned: startOfDay(opts.start ?? new Date()),
+    start: nextWorkday(startOfDay(opts.start ?? new Date())),
+    planned: nextWorkday(startOfDay(opts.start ?? new Date())),
     duration: DEFAULT_DURATION,
     progress: 0,
     sortOrder: index,
@@ -153,13 +152,13 @@ export function applyEntry(d: Draft, id: Id, p: ParsedEntry): OpResult {
   const patch: Partial<Task> = {};
   if (p.name) patch.text = p.name;
   if (!p.error) {
-    const start = p.start ?? t.start;
-    if (p.start) patch.start = p.start;
+    const start = p.start ? nextWorkday(p.start) : t.start;
+    if (p.start) patch.start = start;
     const days = durationDays(p, start);
-    if (days) patch.duration = days;
+    if (days !== undefined) patch.duration = days; // 0 = milestone
     else if (p.end) {
       if (p.end < start) return { error: "End date is before the task's start date" };
-      patch.duration = daysBetween(start, p.end) + 1;
+      patch.duration = workdaysThrough(start, p.end);
     }
   }
   d.updateTask(id, patch);
@@ -173,6 +172,15 @@ export function entryProblem(d: { tasks: Record<Id, Task> }, id: Id, p: ParsedEn
   return null;
 }
 
+/** Turn a task into a milestone (◆, zero duration) or back into a 1-day task. Not for summaries. */
+export function setMilestone(d: Draft, id: Id, on: boolean): OpResult {
+  if (hasChildren(d.project, id)) return { error: "A task with subtasks can't be a milestone." };
+  const t = d.task(id);
+  if ((t.duration === 0) === on) return {};
+  d.updateTask(id, { duration: on ? 0 : 1 });
+  return relax(d, [id]);
+}
+
 export function setOwner(d: Draft, id: Id, owner: string) {
   d.updateTask(id, { owner: owner.trim() || null });
 }
@@ -184,17 +192,23 @@ export function setOpen(d: Draft, id: Id, isOpen: boolean) {
 /** Move a task (summary: all its subtasks) so its span starts on `start`. */
 export function moveDates(d: Draft, id: Id, start: Date): OpResult {
   const p = d.project;
-  const delta = daysBetween(spanOf(p, id).start, start);
-  if (!delta) return {};
+  const to = nextWorkday(startOfDay(start)); // tasks start on working days
   if (!hasChildren(p, id)) {
-    d.updateTask(id, { start: addDays(d.task(id).start, delta) });
+    if (to.getTime() === d.task(id).start.getTime()) return {};
+    d.updateTask(id, { start: to });
     return relax(d, [id]);
   }
-  // Moving a summary carries each subtask's remembered position along with it.
+  // Moving a summary shifts every subtask by the same number of working days,
+  // carrying each one's remembered position along with it.
+  const delta = workdaysBetween(spanOf(p, id).start, to);
+  if (!delta) return {};
   const leaves = descendantsOf(p, id).filter((c) => !hasChildren(p, c));
   for (const c of leaves) {
     const t = d.task(c);
-    d.updateTask(c, { start: addDays(t.start, delta), planned: addDays(t.planned, delta) });
+    d.updateTask(c, {
+      start: addWorkdays(nextWorkday(t.start), delta),
+      planned: addWorkdays(nextWorkday(t.planned), delta),
+    });
   }
   return relax(d, [id, ...leaves]);
 }
@@ -202,7 +216,8 @@ export function moveDates(d: Draft, id: Id, start: Date): OpResult {
 /** Change a plain task's start and/or duration (bar resize). */
 export function resize(d: Draft, id: Id, start: Date, duration: number): OpResult {
   if (hasChildren(d.project, id)) return { error: "A summary's length comes from its subtasks." };
-  d.updateTask(id, { start: startOfDay(start), duration: Math.max(1, Math.round(duration)) });
+  // 0 makes it a milestone (typed "0" or the ◆ toggle); drags always give 1+.
+  d.updateTask(id, { start: nextWorkday(startOfDay(start)), duration: Math.max(0, Math.round(duration)) });
   return relax(d, [id]);
 }
 

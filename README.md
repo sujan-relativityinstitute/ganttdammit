@@ -16,11 +16,11 @@ Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**.
 - **+** in the tasklist header adds a top-level task at the end. No dialog: a blank field opens with the cursor ready.
 - Each row ends in **⋯**. Hovering it shows a small toolbar, left to right: **×** (delete), **owner** (person icon), **outdent**, **indent**, and **+** (new task directly below, same level). × deletes a plain task immediately. A task with subtasks asks first, because it removes everything under it. Owner opens the same inline field with an "Owner..." placeholder. Enter saves it, an empty value clears it, and the owner appears as a small tag after the task name.
 - Type a name. Optionally put `[start, end]` or `[start, days]` anywhere in it:
-  - `Design review [11/20, 11/24]` covers Nov 20 to 24, inclusive (5 days)
-  - `Build [20 Nov; 7]` starts Nov 20 and runs 7 days
-  - `QA [12/1 - 2w]` starts Dec 1 and runs 14 days
-  - `Pilot [1/25, 4m]` starts Jan 25 and runs 4 calendar months, through May 24
-  - The length can be plain days (`4`, `4d`, `4 days`), weeks (`4w`, `4 weeks`) or months (`4m`, `4mo`, `4 months`)
+  - `Design review [11/20, 11/24]` covers Nov 20 to 24, inclusive (its working days are the duration)
+  - `Build [20 Nov; 7]` starts Nov 20 and runs 7 working days
+  - `QA [12/1 - 2w]` starts Dec 1 and runs two calendar weeks (10 working days)
+  - `Pilot [1/25, 4m]` starts Jan 25 and runs 4 calendar months (the working days up to May 24)
+  - The length can be working days (`4`, `4d`, `4 days`), calendar weeks (`4w`, `4 weeks`) or calendar months (`4m`, `4mo`, `4 months`)
   - `Ship [, 3]` keeps the start date and makes it 3 days
 - Separators: `,` `;` or `-` (also `–` `—`). Dates: `11/20/26`, `11/20`, `2026-11-20`, `20 Nov`, `Nov 20, 2026`, `today`, `tomorrow`… Numeric dates are month/day. With no year, the current year is used, unless that date is more than 90 days ago, in which case it's next year.
 - **Enter** saves. Enter on an empty field keeps the defaults: "Task name", starting today, 5 days.
@@ -30,10 +30,11 @@ Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**.
 - **Escape** on a just-added task removes it. On an existing task, Escape cancels the edit.
 - **Double-click** a task (row or bar) to edit it the same way. Unnamed tasks open blank.
 - **Super-tasks and subtasks.** **Tab** makes the selected task a subtask of the task above it, and **Shift+Tab** moves it out one level. Both also work while you're typing a name, so you can build an outline from the keyboard. The row ⋯ menu and dragging rows in the tasklist do the same.
+- **Milestones** are tasks with zero duration, drawn as a dark ◆ at the end of their day. Type `Launch [0]` (in a typed list it lands on the previous task's last day, linked), `[12/15, 0]` to pin a date, or `[, 0]` to turn a task into one. The ◆ button in the row ⋯ menu, or `0` in the Duration column, does the same, and any other length turns it back into a task. Drag a diamond to move it; tasks after a milestone start the next working day. A bare length in brackets (`[3]`, `[2w]`) keeps the start.
 - A task with subtasks becomes a summary. On the timeline it's drawn as a grey downward bracket with tapered legs, not a bar, spanning its subtasks automatically. It can still be dragged (moving all its subtasks) and linked. When its last subtask leaves, it goes back to a normal task with its own dates. No dependency link is kept between a task and its own parent.
 - **Dependencies are enforced.** A dependent task can never start before its gating task ends (or the equivalent for start-to-start, finish-to-finish and start-to-finish links, including lag). Linking, moving, resizing or re-dating a task pushes everything downstream later, cascading through the chain. Each task remembers where you last put it. When a constraint loosens (you move a gating task earlier, shorten it, remove a link, or delete the task holding it back), the tasks it had pushed follow it back, cascading downstream, as far as their other gating tasks allow and never earlier than where you put them. Dragging a dependent task too early snaps it back. Links that would form a loop, or connect a task to its own parent or subtask, are refused.
 - Finish-to-start dependencies are drawn as a ┐: out of the end of a bar, then down onto the next bar, just inside its left edge.
-- **On the timeline:** drag a bar to move it, or drag its left or right edge to change its dates. Hover a bar to show a small circle at each end, and drag from a circle onto another bar to link them. End → start is finish-to-start, and the other combinations give the other three link types. Double-click a link to delete it. The red line marks today, and weekends are shaded in the Day scale.
+- **On the timeline:** drag a bar to move it, or drag its left or right edge to change its dates. Dragging moves in whole days at every zoom level. When the bar rests on a new date for a quarter second, that date flashes once in the bar (mm/dd): the start date when moving or dragging the left edge, the end date when dragging the right edge. Hover a bar to show a small circle at each end, and drag from a circle onto another bar to link them. End → start is finish-to-start, and the other combinations give the other three link types. Double-click a link to delete it. The red line marks today, and weekends are shaded in the Day scale.
 - **In the tasklist:** **↑ / ↓** move the selection from row to row, **Enter** edits the selected task's name, and **Escape** clears the selection. Drag a row to reorder it, or select it and press **⌘↑ / ⌘↓** (Ctrl+↑ / Ctrl+↓ on PC) to move it one place among its siblings (a super-task takes its subtasks along; it stops at the top or bottom of its group). ▸/▾ collapses or expands a summary.
 - **Undo / Redo:** ⌘Z and ⇧⌘Z (Ctrl+Z and Ctrl+Y elsewhere), or the ↶ ↷ toolbar buttons. History holds the last **30** changes for the open project, and it starts fresh when you switch projects or reload. Adding a task and typing its name count as one step, so a typed list undoes one row at a time. Expanding or collapsing a summary isn't an undo step. While you're typing in a field, ⌘Z undoes your typing as usual.
 - **Columns:** the ▥ button in the tasklist header adds **Start**, **Duration**, **End** and **Owner** columns (none by default; your choice is remembered in this browser). Double-click a cell to edit it: Start moves the task, Duration takes `5`, `2w` or `3m`, End takes a date. A super-task's Duration and End follow its subtasks, so they're shown in grey and can't be edited. Date cells also have a **calendar** button (on hover, and while editing): it opens a month view; click its title to jump to a month, then a year. Drag the right edge of any column heading, including Tasks, to resize it. Widths are remembered in this browser.
@@ -41,6 +42,12 @@ Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**.
 - The Day/Week/Month buttons pick the timeline scale. The slider under them sets the zoom within that scale. The zoom is remembered in this browser, so a refresh comes back to the same view. On a trackpad, **pinch** on the timeline to zoom smoothly around the pointer. Pinching past the end of a scale carries on into the next one (Day ↔ Week ↔ Month). Ctrl+scroll wheel does the same with a mouse.
 
 Parser rules and examples are in `src/entry/parseEntry.ts`, with tests in `parseEntry.test.ts` (`npm test`).
+
+## Working days
+
+Durations and dependency lags count **working days**, Monday to Friday by default. A task of 5 days starting on a Tuesday ends the next Monday, and its bar runs straight across the weekend. Tasks start on working days: a start typed, picked or dragged onto a day off moves to the next working day. A task that follows one ending on Friday starts on Monday. Weeks (`2w`) and months (`3m`) are calendar spans, counted in the working days they contain.
+
+**⚙ Preferences** in the toolbar sets which days are working days (remembered in this browser). Changing them re-checks every dependency. Days off are shaded on the timeline. Rules live in `src/model/calendar.ts`.
 
 ## Light and dark
 
@@ -79,6 +86,7 @@ src/
   model/                     pure TypeScript, no UI: the rules live here and are unit-tested
     project.ts               Task/Link types, tree queries, summary spans, copy-on-write Draft + diff
     ops.ts                   every edit: create/delete/indent/outdent/move, quick entry, links, drag/resize
+    calendar.ts              working days: durations/lags count them; Mon–Fri by default (Preferences)
     schedule.ts              dependency enforcement (FS/SS/FF/SF + lag), loop detection
     persist.ts               model <-> storage rows; writes a Draft's diff to the store
     history.ts               undo/redo (30 steps): each step remembers the rows one action touched

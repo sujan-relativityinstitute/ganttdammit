@@ -7,14 +7,17 @@ import {
   FS,
   hasChildren,
   incomingLinks,
+  isMilestone,
   isAncestor,
   outgoingLinks,
   spanOf,
+  SF,
   SS,
   type Id,
   type Link,
   type Project,
 } from "./project";
+import { addWorkdays, nextWorkday, prevWorkday, workdaysBetween } from "./calendar";
 
 /**
  * Dependency rules. A dependent task may never start (or finish) earlier than
@@ -25,6 +28,8 @@ import {
  *   FF  successor.end   >= predecessor.end   + lag
  *   SF  successor.end   >= predecessor.start + lag
  *
+ * Lags count working days, and starts land on working days (calendar.ts).
+ *
  * `enforce` only pushes later. `relax` lets pushed tasks come back toward
  * where the user put them when a constraint loosens. Summaries move by
  * shifting all their subtasks.
@@ -33,15 +38,35 @@ import {
 /** Earliest start `id` may have given its incoming links, or null if unconstrained. */
 export function earliestStart(p: Project, id: Id): Date | null {
   const own = spanOf(p, id);
-  const length = Math.round((own.end.getTime() - own.start.getTime()) / 86_400_000);
+  const length = workdaysBetween(own.start, own.end); // working days
+  const milestone = isMilestone(p, id);
   let best: Date | null = null;
   for (const l of incomingLinks(p, id)) {
     if (!p.tasks[l.source]) continue;
     const pred = spanOf(p, l.source);
     let start: Date;
-    if (l.type === FS) start = addDays(pred.end, l.lag);
-    else if (l.type === SS) start = addDays(pred.start, l.lag);
-    else start = addDays(addDays(l.type === FF ? pred.end : pred.start, l.lag), -length);
+    if (milestone) {
+      // A milestone sits at the end of its day, so after a task it lands on
+      // that task's last day (finishing Friday → milestone on Friday).
+      const at =
+        l.type === SS ? nextWorkday(pred.start)
+        : l.type === SF ? prevWorkday(addDays(pred.start, -1))
+        : addDays(pred.end, -1); // FS / FF: the predecessor's last working day
+      start = addWorkdays(prevWorkday(at), l.lag);
+      if (!best || start > best) best = start;
+      continue;
+    }
+    // Lags count working days; starts land on working days.
+    if (l.type === FS) start = addWorkdays(nextWorkday(pred.end), l.lag);
+    else if (l.type === SS) start = addWorkdays(nextWorkday(pred.start), l.lag);
+    else {
+      // FF / SF: our last working day may be no earlier than this one.
+      const last =
+        l.type === FF
+          ? addWorkdays(addDays(pred.end, -1), l.lag) // pred.end - 1 is its last working day
+          : addWorkdays(nextWorkday(pred.start), l.lag - 1);
+      start = addWorkdays(prevWorkday(last), -(length - 1));
+    }
     if (!best || start > best) best = start;
   }
   return best;
@@ -50,11 +75,13 @@ export function earliestStart(p: Project, id: Id): Date | null {
 /** Move a task so its span starts at `start`. Returns every task whose dates changed. */
 function shiftTo(d: Draft, id: Id, start: Date): Id[] {
   const p = d.project;
-  const delta = Math.round((start.getTime() - spanOf(p, id).start.getTime()) / 86_400_000);
+  // Shift by working days, so every subtask keeps its weekday rhythm.
+  const delta = workdaysBetween(spanOf(p, id).start, nextWorkday(start));
   if (!delta) return [];
   const leaves = hasChildren(p, id) ? descendantsOf(p, id).filter((c) => !hasChildren(p, c)) : [id];
   // A push moves `start` only: `planned` keeps where the user had it.
-  for (const c of leaves) d.updateTask(c, { start: addDays(d.task(c).start, delta), planned: d.task(c).planned });
+  for (const c of leaves)
+    d.updateTask(c, { start: addWorkdays(nextWorkday(d.task(c).start), delta), planned: d.task(c).planned });
   return leaves;
 }
 

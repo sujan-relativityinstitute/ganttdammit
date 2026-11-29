@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectStore } from "../data";
-import { durationDays, parseDate, parseDuration, parseEntry, parseMonths } from "../entry/parseEntry";
+import { durationDays, parseDate, parseEntry, parseLength } from "../entry/parseEntry";
+import { nextWorkday, prevWorkday, workdaysBetween, workdaysThrough } from "../model/calendar";
 import { confirmDialog } from "../confirm";
 import {
   addDays,
   daysBetween,
   descendantsOf,
+  edit,
+  hasChildren as hasKids,
   isAncestor,
+  isMilestone,
   spanOf,
   startOfDay,
   visibleRows,
@@ -14,6 +18,7 @@ import {
   FS,
   SF,
   SS,
+  type Draft,
   type Id,
   type LinkType,
   type Project,
@@ -30,6 +35,7 @@ import {
   indent,
   moveBefore,
   moveStep,
+  setMilestone,
   moveDates,
   outdent,
   resize,
@@ -37,6 +43,7 @@ import {
   setOwner,
   type OpResult,
 } from "../model/ops";
+import { earliestStart, relax } from "../model/schedule";
 import { useProject } from "./useProject";
 import { pxPerDay, scaleRows, timeRange, type ZoomLevel } from "./scale";
 import { Icon } from "./icons";
@@ -58,6 +65,8 @@ interface Props {
   projectId: string;
   zoomLevel: ZoomLevel;
   zoomValue: number;
+  /** Working days (index = getDay()); changing it re-settles every task's dates. */
+  workWeek: readonly boolean[];
   /** Pinch (trackpad) or Ctrl+wheel on the timeline: zoom by this factor (>1 = in). */
   onPinch?: (factor: number) => void;
   onError: (e: unknown) => void;
@@ -85,6 +94,24 @@ function loadWidths(): ColWidths {
 }
 const DROP_INSET = 12; // where a ┐ link lands on the successor
 const ARROW = 7;
+
+/**
+ * Apply a bar drag of `b.delta` calendar days. Moves snap the start to a
+ * working day; edge drags set the start / last day and recount the working days.
+ */
+function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"; delta: number }): OpResult {
+  const s = spanOf(d.project, b.id);
+  const last = addDays(s.end, -1);
+  if (b.mode === "move") return moveDates(d, b.id, addDays(s.start, b.delta));
+  if (b.mode === "resize-r") {
+    const to = addDays(last, b.delta);
+    return resize(d, b.id, s.start, workdaysThrough(s.start, to < s.start ? s.start : to));
+  }
+  const from = nextWorkday(addDays(s.start, b.delta));
+  const start = from > last ? prevWorkday(last) : from;
+  return resize(d, b.id, start, workdaysThrough(start, last));
+}
+const dragPreview = (p: Project, b: Parameters<typeof applyDrag>[1]) => edit(p, (d) => void applyDrag(d, b)).project;
 
 /** Optional tasklist columns, after the name. None are shown by default. */
 export type ColumnId = "start" | "duration" | "end" | "owner";
@@ -120,7 +147,7 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError, onReady, onHistory }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinch, onError, onReady, onHistory }: Props) {
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -146,6 +173,16 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
     },
     [act, toast],
   );
+
+  // A different working week changes every end date: re-check the dependency
+  // rules (dependents follow, as far as their planned dates allow). Not an undo step.
+  const weekKey = workWeek.join();
+  const lastWeek = useRef(weekKey);
+  useEffect(() => {
+    if (lastWeek.current === weekKey || !project) return;
+    lastWeek.current = weekKey;
+    act((d) => relax(d, Object.keys(d.tasks)), { history: false });
+  }, [weekKey, project, act]);
 
   const [selected, setSelected] = useState<Id | null>(null);
   const [columns, setColumns] = useState<ColumnId[]>(loadColumns);
@@ -228,27 +265,27 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
   const rowIndex = useMemo(() => new Map(rows.map((r, i) => [r.task.id, i])), [rows]);
   const range = useMemo(
     () => timeRange(project ? Object.keys(project.tasks).map((id) => spanOf(project, id)) : [], zoomLevel),
-    [project, zoomLevel],
+    [project, zoomLevel, workWeek], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const ppd = pxPerDay(zoomLevel, zoomValue);
   const xOf = useCallback((d: Date) => daysBetween(range.start, d) * ppd, [range.start, ppd]);
-  const scale = useMemo(() => scaleRows(range, zoomLevel), [range, zoomLevel]);
+  const scale = useMemo(() => scaleRows(range, zoomLevel), [range, zoomLevel, workWeek]); // eslint-disable-line react-hooks/exhaustive-deps
   const timelineW = Math.ceil(range.days * ppd);
   const bodyH = rows.length * ROW_H;
 
+  /**
+   * During a drag, the project as it would be if dropped now: the real
+   * move/resize run on a scratch copy, so the preview snaps to working days
+   * and shows dependents moving too, exactly as the drop will.
+   */
+  const preview = useMemo(
+    () => (project && barDrag?.active && barDrag.delta ? dragPreview(project, barDrag) : project),
+    [project, barDrag],
+  );
   /** A task's displayed span, including an in-progress drag preview. */
   const shownSpan = useCallback(
-    (p: Project, id: Id) => {
-      const s = spanOf(p, id);
-      const d = barDrag?.active ? barDrag : null;
-      if (!d || !d.delta) return s;
-      const moving = d.id === id || (d.mode === "move" && isAncestor(p, d.id, id));
-      if (moving && d.mode === "move") return { start: addDays(s.start, d.delta), end: addDays(s.end, d.delta) };
-      if (d.id !== id) return s;
-      if (d.mode === "resize-r") return { start: s.start, end: addDays(s.end, Math.max(d.delta, 1 - daysBetween(s.start, s.end))) };
-      return { start: addDays(s.start, Math.min(d.delta, daysBetween(s.start, s.end) - 1)), end: s.end };
-    },
-    [barDrag],
+    (p: Project, id: Id) => spanOf(preview && preview.tasks[id] ? preview : p, id),
+    [preview],
   );
 
   const barBox = useCallback(
@@ -256,12 +293,17 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
       const i = rowIndex.get(id);
       if (i === undefined) return null;
       const s = shownSpan(p, id);
+      const top = i * ROW_H + (ROW_H - BAR_H) / 2;
+      if (isMilestone(preview && preview.tasks[id] ? preview : p, id)) {
+        // A diamond centred on the end of its day.
+        const left = xOf(s.end) - BAR_H / 2;
+        return { left, width: BAR_H, top, right: left + BAR_H, bottom: top + BAR_H, mid: top + BAR_H / 2 };
+      }
       const left = xOf(s.start);
       const width = Math.max(4, xOf(s.end) - left);
-      const top = i * ROW_H + (ROW_H - BAR_H) / 2;
       return { left, width, top, right: left + width, bottom: top + BAR_H, mid: top + BAR_H / 2 };
     },
-    [rowIndex, shownSpan, xOf],
+    [rowIndex, shownSpan, xOf, preview],
   );
 
   // ---- toolbar API + dev handle ---------------------------------------------------
@@ -327,7 +369,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
         mode === "owner" ? (t.owner ?? "")
         : mode === "start" ? fullDate(span.start)
         : mode === "end" ? fullDate(addDays(span.end, -1))
-        : mode === "duration" ? String(daysBetween(span.start, span.end))
+        : mode === "duration" ? String(t.duration === 0 && !hasKids(p, id) ? 0 : workdaysBetween(span.start, span.end))
         : t.text === DEFAULT_TASK_NAME ? "" : t.text;
       setDraft(value);
       setInvalid(null);
@@ -356,7 +398,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
       const p = proj.current();
       if (!p?.tasks[id] || !text.trim()) return null;
       if (mode === "duration") {
-        return parseMonths(text) || (parseDuration(text) ?? 0) >= 1 ? null : `Can't read "${text.trim()}" as a length (5, 5d, 2w, 3m)`;
+        return parseLength(text) ? null : `Can't read "${text.trim()}" as a length (5, 5d, 2w, 3m)`;
       }
       const date = parseDate(text);
       if (!date) return `Can't read date "${text.trim()}"`;
@@ -373,8 +415,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
         if (mode === "start") return moveDates(d, id, parseDate(text)!);
         const days =
           mode === "duration"
-            ? durationDays({ months: parseMonths(text) ?? undefined, duration: parseDuration(text) ?? undefined }, t.start)
-            : daysBetween(t.start, parseDate(text)!) + 1;
+            ? durationDays(parseLength(text) ?? {}, t.start)
+            : workdaysThrough(t.start, parseDate(text)!);
         return resize(d, id, t.start, days ?? t.duration);
       });
     },
@@ -416,8 +458,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
           if (!d.tasks[e.id]) return;
           if (draft.trim()) applyEntry(d, e.id, problem ? { ...parsed, error: problem } : parsed);
           // A chained row with no start typed follows the previous task.
-          if (e.chainPrev && !parsed.start && d.tasks[e.chainPrev] && !isAncestor(d.project, e.chainPrev, e.id))
+          if (e.chainPrev && !parsed.start && d.tasks[e.chainPrev] && !isAncestor(d.project, e.chainPrev, e.id)) {
             addLink(d, e.chainPrev, e.id, FS);
+            // Sit right where the link allows (a milestone lands on the previous task's last day).
+            const at = earliestStart(d.project, e.id);
+            if (at) moveDates(d, e.id, at);
+          }
         },
         { merge: e.fresh },
       );
@@ -552,6 +598,11 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
       case "indent": run((d) => indent(d, id)); break;
       case "outdent": run((d) => outdent(d, id)); break;
       case "owner": startEdit(id, "owner"); break;
+      case "milestone": {
+        const t = proj.current()?.tasks[id];
+        if (t) run((d) => setMilestone(d, id, t.duration !== 0));
+        break;
+      }
       case "delete": {
         const p = proj.current();
         if (!p?.tasks[id]) return;
@@ -608,29 +659,45 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
     setBarDragBoth({ id, mode, x0: ev.clientX, delta: 0, active: false });
   };
   const barDragging = !!barDrag;
+  // While dragging, once the bar rests on a new date for 0.25s, flash that date
+  // in the bar (start date for a move or left edge, end date for the right edge).
+  const [flash, setFlash] = useState<{ id: Id; side: "start" | "end"; text: string; key: number } | null>(null);
+  const flashKey = useRef(0);
+  // Lives outside the effect below, which re-subscribes on re-renders mid-drag.
+  const settleTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(settleTimer.current), []);
   useEffect(() => {
     if (!barDragging) return;
+    const mmdd = (d: Date) => `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+    const scheduleFlash = (b: BarDrag) => {
+      window.clearTimeout(settleTimer.current);
+      settleTimer.current = window.setTimeout(() => {
+        if (barDragLive.current?.delta !== b.delta) return; // moved on, or dropped
+        const p = proj.current();
+        if (!p?.tasks[b.id]) return;
+        const s = spanOf(dragPreview(p, b), b.id);
+        const date = b.mode === "resize-r" ? addDays(s.end, -1) /* last day */ : s.start;
+        setFlash({ id: b.id, side: b.mode === "resize-r" ? "end" : "start", text: mmdd(date), key: ++flashKey.current });
+      }, 250);
+    };
     const move = (ev: PointerEvent) => {
       const cur = barDragLive.current;
       if (!cur) return;
       const dx = ev.clientX - cur.x0;
       const active = cur.active || Math.abs(dx) > 3;
-      const delta = Math.round(dx / ppd);
-      if (active !== cur.active || delta !== cur.delta) setBarDragBoth({ ...cur, active, delta });
+      const delta = Math.round(dx / ppd); // whole days at every zoom level
+      if (active !== cur.active || delta !== cur.delta) {
+        const next = { ...cur, active, delta };
+        setBarDragBoth(next);
+        if (active && delta !== cur.delta) scheduleFlash(next);
+      }
     };
     const up = () => {
+      window.clearTimeout(settleTimer.current);
       const b = barDragLive.current;
       setBarDragBoth(null);
       if (!b || !b.active || !b.delta) return;
-      const p = proj.current()!;
-      const s = spanOf(p, b.id);
-      const len = daysBetween(s.start, s.end);
-      if (b.mode === "move") run((d) => moveDates(d, b.id, addDays(s.start, b.delta)));
-      else if (b.mode === "resize-r") run((d) => resize(d, b.id, s.start, Math.max(1, len + b.delta)));
-      else {
-        const shift = Math.min(b.delta, len - 1);
-        run((d) => resize(d, b.id, addDays(s.start, shift), len - shift));
-      }
+      run((d) => applyDrag(d, b));
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
@@ -917,6 +984,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
                     entryField()
                   ) : (
                     <>
+                      {!isSummary && t.duration === 0 && <span className="gd-ms-mark" title="Milestone" aria-label="Milestone" />}
                       <span className="gd-text">{t.text}</span>
                       {t.owner && !columns.includes("owner") && <span className="gd-owner" title="Owner">{t.owner}</span>}
                     </>
@@ -928,11 +996,21 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
                     {([
                       ["delete", "Delete task"],
                       ["owner", "Set owner"],
+                      ["milestone", isSummary ? "A task with subtasks can't be a milestone" : t.duration === 0 ? "Make it a task" : "Make it a milestone"],
                       ["outdent", "Outdent (Shift+Tab)"],
                       ["indent", "Indent (Tab)"],
                       ["add", "New task below"],
                     ] as const).map(([a, title]) => (
-                      <button key={a} type="button" data-action={a} title={title} aria-label={title} onClick={() => onMenu(a, t.id)}>
+                      <button
+                        key={a}
+                        type="button"
+                        data-action={a}
+                        title={title}
+                        aria-label={title}
+                        className={a === "milestone" && !isSummary && t.duration === 0 ? "on" : undefined}
+                        disabled={a === "milestone" && isSummary}
+                        onClick={() => onMenu(a, t.id)}
+                      >
                         <Icon name={a} />
                       </button>
                     ))}
@@ -944,7 +1022,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
                   const text =
                     c.id === "start" ? shortDate(span.start)
                     : c.id === "end" ? shortDate(addDays(span.end, -1))
-                    : c.id === "duration" ? `${daysBetween(span.start, span.end)}d`
+                    : c.id === "duration" ? (!isSummary && t.duration === 0 ? "◆" : `${workdaysBetween(span.start, span.end)}d`)
                     : (t.owner ?? "");
                   return (
                     <div
@@ -998,18 +1076,25 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, onPinch, onError
           {rows.map(({ task: t, isSummary }) => {
             const b = barBox(project, t.id);
             if (!b) return null;
+            const ms = !isSummary && t.duration === 0;
             return (
               <div
                 key={t.id}
                 data-bar-id={t.id}
-                className={`gd-bar${isSummary ? " summary" : ""}${selected === t.id ? " selected" : ""}`}
+                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${selected === t.id ? " selected" : ""}`}
                 style={{ left: b.left, top: b.top, width: b.width, height: BAR_H }}
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
               >
                 {isSummary && <Bracket width={b.width} />}
+                {ms && <span className="gd-diamond" />}
                 <span className="gd-bar-text">{t.text}</span>
-                {!isSummary && (
+                {flash?.id === t.id && (
+                  <span key={flash.key} className={`gd-flash ${flash.side}`} onAnimationEnd={() => setFlash(null)}>
+                    {flash.text}
+                  </span>
+                )}
+                {!isSummary && !ms && (
                   <>
                     <span className="gd-resize l" onPointerDown={(ev) => onBarPointerDown(ev, t.id, "resize-l")} />
                     <span className="gd-resize r" onPointerDown={(ev) => onBarPointerDown(ev, t.id, "resize-r")} />

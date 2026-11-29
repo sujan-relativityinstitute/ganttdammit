@@ -209,6 +209,29 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 }
 .gd-bar.summary.selected { box-shadow: none; }
 .gd-bar.summary.selected .gd-bracket path { fill: var(--bracket-selected); }
+.gd-flash {
+  position: absolute; top: 0; line-height: 22px; /* = BAR_H */
+  font-size: 11px; font-weight: 600; color: #fff; white-space: nowrap; pointer-events: none;
+  animation: gd-flash 0.5s linear forwards; /* one flash: full, then gone */
+}
+.gd-flash.start { left: 8px; }
+.gd-flash.end { right: 8px; }
+.gd-bar.summary .gd-flash { color: var(--fg); top: -8px; } /* no blue behind a bracket */
+@keyframes gd-flash { from { opacity: 1; } to { opacity: 0; } }
+.gd-bar.milestone { background: transparent; overflow: visible; }
+.gd-diamond {
+  position: absolute; left: 50%; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px;
+  background: var(--milestone); border-radius: 2px; transform: rotate(45deg); pointer-events: none;
+}
+.gd-bar.milestone.selected { box-shadow: none; }
+.gd-bar.milestone.selected .gd-diamond { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.gd-bar.milestone .gd-flash { left: calc(100% + 6px); right: auto; color: var(--fg); } /* beside the diamond */
+.gd-ms-mark {
+  flex: none; width: 7px; height: 7px; margin: 0 6px 0 1px; background: var(--milestone);
+  border-radius: 1px; transform: rotate(45deg);
+}
+.gd-menu button.on { color: var(--accent); }
+.gd-menu button:disabled { opacity: 0.35; cursor: default; }
 .gd-resize { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
 .gd-resize.l { left: 0; }
 .gd-resize.r { right: 0; }

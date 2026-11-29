@@ -1,3 +1,4 @@
+import { isWorkday } from "../model/calendar";
 import { addDays, daysBetween, startOfDay } from "../model/project";
 
 export type ZoomLevel = "day" | "week" | "month";
@@ -107,6 +108,6 @@ export function scaleRows(range: { start: Date; end: Date }, level: ZoomLevel): 
     return { top, bottom: cells(start, end, (d) => addDays(d, 7), startOfWeek, (d) => `W${isoWeek(d)}`) };
   }
   const bottom = cells(start, end, (d) => addDays(d, 1), startOfDay, (d) => String(d.getDate()));
-  bottom.forEach((c) => (c.weekend = c.start.getDay() === 0 || c.start.getDay() === 6));
+  bottom.forEach((c) => (c.weekend = !isWorkday(c.start))); // shaded: non-working days (Preferences)
   return { top, bottom };
 }

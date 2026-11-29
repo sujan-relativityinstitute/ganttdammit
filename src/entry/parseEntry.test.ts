@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { addMonths, durationDays, parseDate, parseDuration, parseEntry, parseMonths } from "./parseEntry";
+import { beforeEach } from "vitest";
+import { addMonths, durationDays, parseDate, parseDuration, parseEntry, parseMonths, parseWeeks } from "./parseEntry";
+import { DEFAULT_WORK_WEEK, setWorkWeek } from "../model/calendar";
+
+// These tests count calendar days: every day is a working day here.
+beforeEach(() => setWorkWeek([true, true, true, true, true, true, true]));
 
 const TODAY = new Date(2026, 10, 27, 15, 30); // Fri 27 Nov 2026, mid-afternoon
 const d = (y: number, m: number, day: number) => new Date(y, m - 1, day);
@@ -36,9 +41,8 @@ describe("parseDate", () => {
 });
 
 describe("parseDuration", () => {
-  it.each([["5", 5], ["5d", 5], ["5 days", 5], ["2w", 14], ["3 weeks", 21]])("%s", (i, n) =>
-    expect(parseDuration(i)).toBe(n),
-  );
+  it.each([["5", 5], ["5d", 5], ["5 days", 5]])("%s", (i, n) => expect(parseDuration(i)).toBe(n));
+  it.each([["2w", 2], ["3 weeks", 3]])("%s is weeks", (i, n) => expect(parseWeeks(i)).toBe(n));
   it("rejects dates", () => expect(parseDuration("11/20")).toBeNull());
 });
 
@@ -107,9 +111,9 @@ describe("parseEntry", () => {
   });
 
   it("only brackets, no name", () => {
-    expect(parseEntry("[12/1, 2w]", TODAY)).toEqual({ name: "", start: d(2026, 12, 1), duration: 14 });
+    expect(parseEntry("[12/1, 2w]", TODAY)).toEqual({ name: "", start: d(2026, 12, 1), weeks: 2 });
     expect(parseEntry("[1/25, 4d]", TODAY)).toEqual({ name: "", start: d(2027, 1, 25), duration: 4 });
-    expect(parseEntry("[1/25; 4w]", TODAY)).toEqual({ name: "", start: d(2027, 1, 25), duration: 28 });
+    expect(parseEntry("[1/25; 4w]", TODAY)).toEqual({ name: "", start: d(2027, 1, 25), weeks: 4 });
     expect(parseEntry("[1/25, 4m]", TODAY)).toEqual({ name: "", start: d(2027, 1, 25), months: 4 });
     expect(parseEntry("[1/25 - 2 months]", TODAY)).toEqual({ name: "", start: d(2027, 1, 25), months: 2 });
     expect(parseEntry("[, 3mo]", TODAY)).toEqual({ name: "", months: 3 });
@@ -119,7 +123,7 @@ describe("parseEntry", () => {
     expect(parseEntry("A [11/24, 11/20]", TODAY).error).toMatch(/before start/);
     expect(parseEntry("A [blah, 3]", TODAY).error).toMatch(/Can't read date "blah"/);
     expect(parseEntry("A [12/1, zzz]", TODAY).error).toMatch(/zzz/);
-    expect(parseEntry("A [12/1, 0]", TODAY).error).toBeDefined();
+    expect(parseEntry("A [12/1, 0w]", TODAY).error).toBeDefined(); // 0 days is a milestone; 0 weeks is nonsense
     expect(parseEntry("A [12/1", TODAY)).toEqual({ name: "A", error: "Missing ]" });
   });
 });
@@ -135,4 +139,26 @@ describe("months", () => {
   it("plain days win when given", () => expect(durationDays({ duration: 4 }, d(2027, 1, 25))).toBe(4));
   it.each(["4m", "4mo", "4 mos", "4 months", "1 month"])("%s reads as months", (s) => expect(parseMonths(s)).not.toBeNull());
   it("a month name isn't a length: [1/25, 4 mar] is not months", () => expect(parseMonths("4 mar")).toBeNull());
+});
+
+describe("lengths with a Mon–Fri week", () => {
+  beforeEach(() => setWorkWeek(DEFAULT_WORK_WEEK));
+  it("days are working days; weeks and months count the working days they contain", () => {
+    const tue = d(2026, 12, 1);
+    expect(durationDays({ duration: 5 }, tue)).toBe(5);
+    expect(durationDays({ weeks: 2 }, tue)).toBe(10);
+    expect(durationDays({ months: 1 }, tue)).toBe(23); // Dec 1 – Dec 31, 2026
+  });
+});
+
+describe("milestones and bare lengths", () => {
+  it("[0] is a milestone; [12/15, 0] pins it; [, 0] keeps the start", () => {
+    expect(parseEntry("Launch [0]", TODAY)).toEqual({ name: "Launch", duration: 0 });
+    expect(parseEntry("Launch [12/15, 0]", TODAY)).toEqual({ name: "Launch", start: d(2026, 12, 15), duration: 0 });
+    expect(parseEntry("Launch [, 0]", TODAY)).toEqual({ name: "Launch", duration: 0 });
+  });
+  it("a lone length in brackets keeps the start", () => {
+    expect(parseEntry("Build [3]", TODAY)).toEqual({ name: "Build", duration: 3 });
+    expect(parseEntry("QA [2w]", TODAY)).toEqual({ name: "QA", weeks: 2 });
+  });
 });

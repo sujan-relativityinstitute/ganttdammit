@@ -1,7 +1,9 @@
+import { workEnd } from "./calendar";
 /**
  * In-memory project model. Pure TypeScript: no UI, no library.
  *
- * Dates are local midnights; a task covers [start, start + duration days).
+ * Dates are local midnights; a task covers [start, end) where `duration` counts
+ * working days (calendar.ts) and `end` is the day after the last one.
  * A task with subtasks is a *summary*: its displayed span is computed from its
  * subtasks, while its own start/duration are kept (and come back if it stops
  * being a summary).
@@ -26,7 +28,7 @@ export interface Task {
    * dependency pushed it; removing that dependency lets it go back here.
    */
   planned: Date;
-  duration: number; // days, >= 1
+  duration: number; // working days; 0 = a milestone (a point in time at the end of its start day)
   progress: number;
   sortOrder: number;
   isOpen: boolean;
@@ -55,7 +57,8 @@ export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMo
 /** Whole days from a to b (DST-safe). */
 export const daysBetween = (a: Date, b: Date) =>
   Math.round((startOfDay(b).getTime() - startOfDay(a).getTime()) / 86_400_000);
-export const endOf = (t: { start: Date; duration: number }) => addDays(t.start, t.duration);
+/** Exclusive end: the day after the last working day (durations count working days; see calendar.ts). */
+export const endOf = (t: { start: Date; duration: number }) => workEnd(t.start, t.duration);
 
 // ---- tree queries --------------------------------------------------------------
 
@@ -66,6 +69,13 @@ export function childrenOf(p: Project, parentId: Id | null): Task[] {
 }
 
 export const hasChildren = (p: Project, id: Id) => Object.values(p.tasks).some((t) => t.parentId === id);
+
+/**
+ * A milestone is a plain task with zero duration: a point in time at the end
+ * of its date. Its span is that one day, so summaries include it and tasks
+ * that follow it start the next working day.
+ */
+export const isMilestone = (p: Project, id: Id) => p.tasks[id]?.duration === 0 && !hasChildren(p, id);
 
 export function ancestorsOf(p: Project, id: Id): Id[] {
   const out: Id[] = [];

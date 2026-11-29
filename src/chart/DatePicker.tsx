@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isWorkday } from "../model/calendar";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DOW = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
@@ -63,7 +64,7 @@ export function DatePicker(props: { value: Date; anchor: DOMRect; onPick: (d: Da
           <button
             key={d.getTime()}
             type="button"
-            className={`dp-day${d.getMonth() !== m ? " other" : ""}${sameDay(d, today) ? " today" : ""}${sameDay(d, value) ? " selected" : ""}${d.getDay() % 6 === 0 ? " weekend" : ""}`}
+            className={`dp-day${d.getMonth() !== m ? " other" : ""}${sameDay(d, today) ? " today" : ""}${sameDay(d, value) ? " selected" : ""}${!isWorkday(d) ? " weekend" : ""}`}
             onClick={() => onPick(d)}
           >
             {d.getDate()}

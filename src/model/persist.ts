@@ -25,7 +25,7 @@ export function projectFromRows(tasks: TaskRow[], links: LinkRow[]): Project {
       text: r.text,
       start: fromRowDate(r.start_date),
       planned: fromRowDate(r.planned_start ?? r.start_date), // rows saved before this existed
-      duration: Math.max(1, Number(r.duration) || 1),
+      duration: r.type === "milestone" ? 0 : Math.max(1, Number(r.duration) || 1),
       progress: Number(r.progress) || 0,
       sortOrder: Number(r.sort_order) || 0,
       isOpen: !!r.is_open,
@@ -54,7 +54,7 @@ function taskToRow(p: Project, t: Task, projectId: string): TaskInput {
     project_id: projectId,
     parent_id: t.parentId,
     text: t.text,
-    type: hasChildren(p, t.id) ? "project" : "task",
+    type: hasChildren(p, t.id) ? "project" : t.duration === 0 ? "milestone" : "task",
     start_date: toRowDate(t.start),
     planned_start: toRowDate(t.planned),
     duration: t.duration,

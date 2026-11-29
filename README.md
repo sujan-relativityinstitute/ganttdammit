@@ -38,7 +38,7 @@ Gantt chart app in the browser: **React/TypeScript**, with **no Gantt library**.
 - **Undo / Redo:** ⌘Z and ⇧⌘Z (Ctrl+Z and Ctrl+Y elsewhere), or the ↶ ↷ toolbar buttons. History holds the last **30** changes for the open project, and it starts fresh when you switch projects or reload. Adding a task and typing its name count as one step, so a typed list undoes one row at a time. Expanding or collapsing a summary isn't an undo step. While you're typing in a field, ⌘Z undoes your typing as usual.
 - **Columns:** the ▥ button in the tasklist header adds **Start**, **Duration**, **End** and **Owner** columns (none by default; your choice is remembered in this browser). Double-click a cell to edit it: Start moves the task, Duration takes `5`, `2w` or `3m`, End takes a date. A super-task's Duration and End follow its subtasks, so they're shown in grey and can't be edited. Date cells also have a **calendar** button (on hover, and while editing): it opens a month view; click its title to jump to a month, then a year. Drag the right edge of any column heading, including Tasks, to resize it. Widths are remembered in this browser.
 - By default the tasklist shows task names only. Dates and durations are on the timeline, where each bar's name sits just to its left in small grey type.
-- The Day/Week/Month buttons pick the timeline scale. The slider under them sets the zoom within that scale. On a trackpad, **pinch** on the timeline to zoom smoothly around the pointer. Pinching past the end of a scale carries on into the next one (Day ↔ Week ↔ Month). Ctrl+scroll wheel does the same with a mouse.
+- The Day/Week/Month buttons pick the timeline scale. The slider under them sets the zoom within that scale. The zoom is remembered in this browser, so a refresh comes back to the same view. On a trackpad, **pinch** on the timeline to zoom smoothly around the pointer. Pinching past the end of a scale carries on into the next one (Day ↔ Week ↔ Month). Ctrl+scroll wheel does the same with a mouse.
 
 Parser rules and examples are in `src/entry/parseEntry.ts`, with tests in `parseEntry.test.ts` (`npm test`).
 
@@ -72,6 +72,7 @@ Needs Rust via rustup, plus `npm run tauri dev` / `npm run tauri build`. It stor
 ## Layout
 
 ```
+logo.svg                     the logo (toolbar, browser tab); the wordmark under it is Roboto Mono
 src/
   App.tsx                    toolbar: project picker, delete, undo/redo, import/export, zoom
   ProjectPicker.tsx          one field to rename the project, ▾ to switch or start a new one

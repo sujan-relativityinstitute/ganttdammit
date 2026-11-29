@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <circle cx="50" cy="50" r="50" fill="#3b6fe0" />
+  <g fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <!-- G: the same height as D and centered on the same vertical midline. -->
+    <path d="M 42 24 L 30 24 Q 18 24 18 36 L 18 64 Q 18 76 30 76 L 39 76" />
+    <!-- The G's terminal rises to D's own (centered) half-height, then
+         continues straight across as the arrow, through the D's stem. -->
+    <path d="M 39 76 L 39 62 Q 39 50 49 50 L 74 50" />
+    <polyline points="66,42 74,50 66,58" />
+    <!-- D: unchanged shape, shifted up to share the G's vertical center. -->
+    <path d="M 54 24 L 70 24 Q 82 24 82 36 L 82 64 Q 82 76 70 76 L 54 76 Z" />
+  </g>
+</svg>

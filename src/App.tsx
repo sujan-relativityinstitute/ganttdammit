@@ -8,13 +8,50 @@ import { ProjectPicker } from "./ProjectPicker";
 import { Icon } from "./chart/icons";
 import { ThemeToggle } from "./ThemeToggle";
 import "./App.css";
+import logo from "../logo.svg";
+
+const ZOOM_KEY = "gd.zoom";
+function savedZoom(): { level: ZoomLevel; value: number } {
+  try {
+    const z = JSON.parse(localStorage.getItem(ZOOM_KEY) ?? "null");
+    if (z && ["day", "week", "month"].includes(z.level) && typeof z.value === "number")
+      return { level: z.level, value: Math.max(0, Math.min(100, z.value)) };
+  } catch {
+    /* fall through to the default */
+  }
+  return { level: "day", value: 50 };
+}
+
+/** Logo with the name in tiny mono type under it, stretched to 130% of the circle's width. */
+const LOGO = 40; // circle diameter, px; the wordmark is derived from it
+function Brand() {
+  const w = Math.round(LOGO * 1.3); // wordmark width: 130% of the circle
+  const size = (LOGO * 6.5) / 28; // font size grows with the width, so the letters keep their shape
+  const h = Math.ceil(size * 1.2);
+  return (
+    <div className="brand" title="GanttDammit" aria-label="GanttDammit">
+      <img src={logo} width={LOGO} height={LOGO} alt="" />
+      <svg className="wordmark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+        <text x="0" y={size} fontSize={size} textLength={w} lengthAdjust="spacingAndGlyphs">GanttDammit</text>
+      </svg>
+    </div>
+  );
+}
 
 export default function App() {
   const [store, setStore] = useState<ProjectStore | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
-  const [zoom, setZoom] = useState<ZoomLevel>("day");
-  const [zoomValue, setZoomValue] = useState(50); // timeline column width, 0..100 within the level
+  // Zoom is remembered in this browser, so a refresh comes back to the same view.
+  const [zoom, setZoom] = useState<ZoomLevel>(() => savedZoom().level);
+  const [zoomValue, setZoomValue] = useState(() => savedZoom().value); // timeline column width, 0..100 within the level
+  useEffect(() => {
+    try {
+      localStorage.setItem(ZOOM_KEY, JSON.stringify({ level: zoom, value: zoomValue }));
+    } catch {
+      /* a per-viewer preference */
+    }
+  }, [zoom, zoomValue]);
   // Pinch events arrive faster than renders: keep the latest zoom in a ref.
   const zoomNow = useRef({ level: zoom, value: zoomValue });
   zoomNow.current = { level: zoom, value: zoomValue };
@@ -101,7 +138,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="toolbar">
-        <span className="brand">GanttDammit</span>
+        <Brand />
 
         <ProjectPicker
           projects={projects}

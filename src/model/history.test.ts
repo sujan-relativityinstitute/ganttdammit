@@ -3,7 +3,7 @@ import { setWorkWeek } from "./calendar";
 
 // These tests count calendar days: every day is a working day here (calendar.test.ts covers Mon–Fri).
 beforeEach(() => setWorkWeek([true, true, true, true, true, true, true]));
-import { History, UNDO_LIMIT } from "./history";
+import { History, UNDO_LIMIT, setUndoLevels } from "./history";
 import { createTask, deleteTask, moveDates, setOpen } from "./ops";
 import { edit, emptyProject, visibleRows, type Draft, type Project } from "./project";
 
@@ -109,5 +109,18 @@ describe("undo / redo", () => {
     x.undo(); // removes `other` only
     expect(x.p.tasks[other]).toBeUndefined();
     expect(x.p.tasks[p].isOpen).toBe(false);
+  });
+});
+
+describe("undo levels setting", () => {
+  it("History follows the Preferences setting, and trims when it's lowered", () => {
+    const t = harness();
+    setUndoLevels(5);
+    for (let i = 0; i < 8; i++) t.act((d) => createTask(d, { parentId: null, start: D(12, 1) }));
+    expect(t.h.size.undo).toBe(5);
+    setUndoLevels(2);
+    t.act((d) => createTask(d, { parentId: null, start: D(12, 1) }));
+    expect(t.h.size.undo).toBe(2);
+    setUndoLevels(UNDO_LIMIT);
   });
 });

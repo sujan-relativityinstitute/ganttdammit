@@ -383,7 +383,12 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-link-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
 .gd-link-line { fill: none; stroke: var(--c); stroke-width: 2; }
 .gd-link-head { fill: none; stroke: var(--c); stroke-width: 2; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; pointer-events: stroke; cursor: pointer; } /* open chevron with a sharp point (HEAD_* in Chart.tsx) */
-.gd-link-temp { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; }
+.gd-link-end { cursor: pointer; }
+.gd-link-end-hit { fill: transparent; pointer-events: all; }
+.gd-link-x { fill: none; stroke: #d1242f; stroke-width: 2; stroke-linecap: round; opacity: 0; pointer-events: none; }
+.gd-link-end:hover .gd-link-x { opacity: 1; }
+.gd-link:has(.gd-link-end:hover) .gd-link-head { opacity: 0; } /* the arrowhead becomes the red ✕ */
+.gd-link-temp { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; stroke-linecap: round; pointer-events: none; }
 
 .gd-empty { position: absolute; top: 90px; left: 24px; color: var(--muted); pointer-events: none; }
 .gd-toasts { position: absolute; left: 0; right: 0; bottom: 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 10; }
@@ -404,6 +409,15 @@ body.gd-edge-held .gd-link-zone { display: none; }
 .gd-bar.name-yields .gd-bar-text { visibility: hidden; }
 /* During any bar drag (or edge hold), the progress triangle is hidden and inert. */
 .gd-root.dragging-bar .gd-progress-handle { display: none; }
+/* Drawing a link: no hand cursor, progress triangle or hover checkbox on the bars;
+   the bar it would land on gets the selected outline. */
+.gd-root.linking, .gd-root.linking * { cursor: default !important; }
+.gd-root.linking .gd-progress-handle { display: none; }
+.gd-root.linking .gd-check:not(.on) { opacity: 0 !important; }
+.gd-bar.link-target:not(.summary):not(.milestone) {
+  box-shadow: var(--bar-edge), 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.gd-bar.link-target.milestone { filter: drop-shadow(0 0 1.5px var(--accent)) drop-shadow(0 0 1.5px var(--accent)); }
 /* Dragging an edge up against a holiday: a dotted box over exactly its days, named. */
 .gd-hol-lane {
   position: absolute; z-index: 1; display: flex; align-items: center; justify-content: flex-start; overflow: visible;
@@ -412,5 +426,20 @@ body.gd-edge-held .gd-link-zone { display: none; }
 }
 .gd-hol-lane span {
   padding: 0 5px; font-size: 10px; font-weight: 600; color: color-mix(in srgb, var(--today) 85%, var(--fg));
-  white-space: nowrap; /* starts inside the box; a long name runs on past it (holiday days are narrow) */
+  white-space: nowrap;
 }
+/* A name too long for one line: smaller, wrapped onto two centred lines inside the box. */
+.gd-hol-lane.wrap { justify-content: center; overflow: hidden; }
+.gd-hol-lane.wrap span {
+  white-space: normal; text-align: center; font-size: 8.5px; line-height: 1.1; padding: 0 2px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+
+/* Drawing a new task below the last one: a dashed preview bar with its dates. */
+.gd-draw {
+  position: absolute; z-index: 2; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 6px; border: 1.5px dashed var(--bar); border-radius: var(--bar-radius, 6px);
+  background: color-mix(in srgb, var(--bar) 14%, transparent); pointer-events: none;
+  font-size: 10px; font-weight: 600; color: color-mix(in srgb, var(--bar) 70%, var(--fg));
+}
+.gd-timeline { cursor: default; }

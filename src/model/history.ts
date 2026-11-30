@@ -1,7 +1,12 @@
 import type { Diff, Id, Link, Project, Task } from "./project";
 
-/** How many steps Undo can go back. */
+/** How many steps Undo can go back, by default. */
 export const UNDO_LIMIT = 30;
+let undoLevels = UNDO_LIMIT;
+/** Undo levels (Preferences → Editing); applies to every project's history. */
+export function setUndoLevels(n: number) {
+  undoLevels = Number.isInteger(n) && n >= 1 ? n : UNDO_LIMIT;
+}
 
 interface Entry {
   before: Project;
@@ -44,7 +49,11 @@ export class History {
   // back, so a full history keeps all its real steps.
   private evicted: Entry | null = null;
 
-  constructor(private limit = UNDO_LIMIT) {}
+  /** A fixed limit (tests), or the Preferences setting. */
+  constructor(private fixed?: number) {}
+  private get limit() {
+    return this.fixed ?? undoLevels;
+  }
 
   get canUndo() {
     return this.past.length > 0;
@@ -76,6 +85,7 @@ export class History {
     }
     this.past.push({ before, after, diff });
     this.evicted = this.past.length > this.limit ? this.past.shift()! : null;
+    while (this.past.length > this.limit) this.past.shift(); // the setting was lowered
   }
 
   undo(current: Project): { project: Project; diff: Diff } | null {

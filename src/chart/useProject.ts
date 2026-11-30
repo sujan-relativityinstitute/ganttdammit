@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProjectStore } from "../data";
 import { saveDiff, projectFromRows } from "../model/persist";
 import { edit, isEmptyDiff, type Draft, type Project } from "../model/project";
-import { allIds, enforce } from "../model/schedule";
+import { allIds, dropGroupLinks, enforce } from "../model/schedule";
 import { History } from "../model/history";
 
 /**
@@ -53,6 +53,7 @@ export function useProject(
         // Data saved before the dependency rules existed may break them: fix once.
         let loopAt: string | undefined;
         const r = edit(projectFromRows(tasks, links), (d) => {
+          dropGroupLinks(d); // links on groups (allowed before) aren't any more
           loopAt = enforce(d, allIds(d.project)).loopAt;
         });
         ref.current = r.project;

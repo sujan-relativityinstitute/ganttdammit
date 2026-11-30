@@ -11,11 +11,12 @@ import {
   spanOf,
   startOfDay,
   type Id,
+  type Link,
   type LinkType,
   type Project,
   type Task,
 } from "./project";
-import { enforce, linkProblem, relax, type EnforceResult } from "./schedule";
+import { dropGroupLinks, enforce, linkProblem, relax, settleFreed, type EnforceResult } from "./schedule";
 import { addWorkdays, nextWorkday, workdaysBetween, workdaysThrough } from "./calendar";
 
 /**
@@ -28,6 +29,11 @@ import { addWorkdays, nextWorkday, workdaysBetween, workdaysThrough } from "./ca
 
 export const DEFAULT_TASK_NAME = "Task name";
 export const DEFAULT_DURATION = 5;
+let newTaskDays = DEFAULT_DURATION;
+/** Length of a new task, in working days (Preferences → Editing). */
+export function setNewTaskDays(n: number) {
+  newTaskDays = Number.isInteger(n) && n >= 1 ? n : DEFAULT_DURATION;
+}
 
 export type OpResult = EnforceResult & { error?: string };
 
@@ -47,7 +53,7 @@ export function createTask(
     text: DEFAULT_TASK_NAME,
     start: nextWorkday(startOfDay(opts.start ?? new Date())),
     planned: nextWorkday(startOfDay(opts.start ?? new Date())),
-    duration: DEFAULT_DURATION,
+    duration: newTaskDays,
     progress: 0,
     progressBefore: null,
     doneSnapshot: null,
@@ -70,11 +76,69 @@ export function createBelow(d: Draft, id: Id, start?: Date): Id {
   return createTask(d, { parentId: t.parentId, index, start });
 }
 
-/** Delete a task with all its subtasks and every link touching them. */
+/**
+ * The ⋯ menu's +: a new task right below `id`, chained into the plan. It starts
+ * where `id` ends, `id` gates it, and it gates the next task in the nest. If `id`
+ * already gated that next task, the new task takes its place in the chain
+ * (A → B becomes A → new → B); `replaced` is that old link, so cancelling the
+ * new row can put it back. After a group (no dependencies) it just adds the row.
+ */
+export function insertAfter(d: Draft, id: Id): { id: Id; replaced: Link | null } {
+  const isGroup = hasChildren(d.project, id);
+  const nid = createBelow(d, id, isGroup ? undefined : spanOf(d.project, id).end);
+  if (isGroup) return { id: nid, replaced: null };
+  addLink(d, id, nid);
+  const sibs = siblings(d, d.task(nid).parentId);
+  const next = sibs[sibs.indexOf(nid) + 1];
+  let replaced: Link | null = null;
+  if (next && !hasChildren(d.project, next)) {
+    const old = Object.values(d.links).find((l) => l.source === id && l.target === next);
+    if (old) {
+      replaced = old;
+      d.removeLink(old.id);
+    }
+    addLink(d, nid, next);
+  }
+  return { id: nid, replaced };
+}
+
+/**
+ * Before deleting `doomed`: the finish-to-start links that should bridge the
+ * gap, so a chain stays a chain (A → N → B, deleting N, gives A → B). From each
+ * outside task gating a doomed one, follow links through doomed tasks to the
+ * outside tasks they gate.
+ */
+function bridges(d: Draft, doomed: Set<Id>): [Id, Id][] {
+  const out: [Id, Id][] = [];
+  const links = Object.values(d.links);
+  for (const l of links) {
+    if (doomed.has(l.source) || !doomed.has(l.target) || l.type !== FS) continue;
+    const seen = new Set<Id>();
+    const stack = [l.target];
+    while (stack.length) {
+      const x = stack.pop()!;
+      if (seen.has(x)) continue;
+      seen.add(x);
+      for (const m of links) {
+        if (m.source !== x || m.type !== FS) continue;
+        if (doomed.has(m.target)) stack.push(m.target);
+        else out.push([l.source, m.target]);
+      }
+    }
+  }
+  return out;
+}
+/** Add the bridging links found by `bridges`, where still allowed. */
+function addBridges(d: Draft, pairs: [Id, Id][]) {
+  for (const [a, b] of pairs) if (d.tasks[a] && d.tasks[b] && !linkProblem(d.project, { source: a, target: b, type: FS })) addLink(d, a, b);
+}
+
+/** Delete a task with all its subtasks and every link touching them (a chain through it is bridged). */
 export function deleteTask(d: Draft, id: Id) {
   const t = d.tasks[id];
   if (!t) return;
   const doomed = new Set([id, ...descendantsOf(d.project, id)]);
+  const bridge = bridges(d, doomed);
   const freed: Id[] = [];
   for (const l of Object.values(d.links)) {
     if (!doomed.has(l.source) && !doomed.has(l.target)) continue;
@@ -83,9 +147,11 @@ export function deleteTask(d: Draft, id: Id) {
   }
   for (const x of doomed) d.removeTask(x);
   d.setOrder(siblings(d, t.parentId));
+  addBridges(d, bridge);
   // Tasks this one was holding back (directly, or through a summary that
   // just shrank) go back toward where they were.
-  return relax(d, t.parentId && d.tasks[t.parentId] ? [...freed, t.parentId] : freed);
+  settleFreed(d, freed);
+  return t.parentId && d.tasks[t.parentId] ? relax(d, [t.parentId]) : {};
 }
 
 /**
@@ -101,6 +167,7 @@ export function deleteMany(d: Draft, ids: Iterable<Id>): number {
     for (const c of descendantsOf(d.project, id)) doomed.add(c);
   }
   if (!doomed.size) return 0;
+  const bridge = bridges(d, doomed);
   const parents = new Set<Id | null>();
   for (const id of doomed) {
     const p = d.task(id).parentId;
@@ -114,8 +181,26 @@ export function deleteMany(d: Draft, ids: Iterable<Id>): number {
   }
   for (const id of doomed) d.removeTask(id);
   for (const p of parents) d.setOrder(siblings(d, p));
-  relax(d, [...freed, ...[...parents].filter((p): p is Id => !!p && !!d.tasks[p])]);
+  addBridges(d, bridge);
+  settleFreed(d, freed);
+  relax(d, [...parents].filter((p): p is Id => !!p && !!d.tasks[p]));
   return doomed.size;
+}
+
+/**
+ * `group` just became a group with `child` as its first subtask: its links move
+ * to the child. A gate into the group (A → group) becomes A → child, and a link
+ * out of it (group → B) becomes child → B. A link that wouldn't be allowed on
+ * the child (a loop, a duplicate) is left for dropGroupLinks to remove.
+ */
+function handOverLinks(d: Draft, group: Id, child: Id) {
+  for (const l of Object.values(d.links)) {
+    if (l.source !== group && l.target !== group) continue;
+    const moved = l.target === group ? { ...l, target: child } : { ...l, source: child };
+    d.removeLink(l.id);
+    if (!linkProblem(d.project, moved)) d.putLink(moved);
+    else d.putLink(l); // put it back; dropGroupLinks takes it away with the rest
+  }
 }
 
 /** Drop links between a task and its own parent/child: they mean nothing. Returns their targets. */
@@ -138,6 +223,9 @@ export function moveTo(d: Draft, id: Id, parentId: Id | null, index: number): Op
   if (parentId === id || (parentId && isAncestor(d.project, id, parentId))) return { error: "Can't move a task into itself." };
   const from = siblings(d, t.parentId).filter((x) => x !== id);
   if (t.parentId !== parentId) d.setOrder(from);
+  // Is the new parent about to become a group (its first subtask)? Then its links
+  // move to this task below: groups take no dependencies, but its gates still apply.
+  const becomesGroup = !!parentId && !hasChildren(d.project, parentId);
   const to = (t.parentId === parentId ? from : siblings(d, parentId)).filter((x) => x !== id);
   const at = Math.max(0, Math.min(index, to.length));
   to.splice(at, 0, id);
@@ -145,8 +233,12 @@ export function moveTo(d: Draft, id: Id, parentId: Id | null, index: number): Op
   d.setOrder(to);
   if (parentId) d.updateTask(parentId, { isOpen: true });
   const freed = dropAncestorLinks(d, id);
+  if (becomesGroup) handOverLinks(d, parentId!, id);
+  // Anything still on a group (couldn't be handed over) goes: groups take no dependencies.
+  freed.push(...dropGroupLinks(d));
   // The old parent may have shrunk, the new one grown: re-settle everything near.
-  return relax(d, [id, ...(t.parentId ? [t.parentId] : []), ...(parentId ? [parentId] : []), ...freed]);
+  settleFreed(d, freed);
+  return relax(d, [id, ...(t.parentId ? [t.parentId] : []), ...(parentId ? [parentId] : [])]);
 }
 
 /**
@@ -360,15 +452,14 @@ export function addLink(d: Draft, source: Id, target: Id, type: LinkType = FS, l
 }
 
 /**
- * Remove a dependency. Tasks it had pushed later go back to where they were
- * before (as far as their other dependencies allow), and so does everything
- * downstream of them.
+ * Remove a dependency. The task it gated snaps back to its latest remaining
+ * gate, or, with none left, stays where it is (see settleFreed).
  */
 export function deleteLink(d: Draft, id: Id): OpResult {
   const l = d.links[id];
   if (!l) return {};
   d.removeLink(id);
-  return relax(d, [l.target]);
+  return settleFreed(d, [l.target]);
 }
 
 /**

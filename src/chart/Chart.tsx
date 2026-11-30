@@ -1,3 +1,4 @@
+import { setUndoLevels } from "../model/history";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectStore } from "../data";
 import { durationDays, parseDate, parseEntry, parseLength } from "../entry/parseEntry";
@@ -5,6 +6,7 @@ import { holidayOn, isWorkday, nextWorkday, prevWorkday, workdaysBetween, workda
 import { confirmDialog } from "../confirm";
 import {
   addDays,
+  childrenOf,
   ancestorsOf,
   daysBetween,
   descendantsOf,
@@ -23,6 +25,7 @@ import {
   SS,
   type Draft,
   type Id,
+  type Link,
   type LinkType,
   type Project,
 } from "../model/project";
@@ -38,6 +41,7 @@ import {
   indent,
   moveBefore,
   moveStep,
+  insertAfter,
   deleteMany,
   indentMany,
   outdentMany,
@@ -54,8 +58,9 @@ import {
   setOpen,
   setOwner,
   type OpResult,
+  setNewTaskDays,
 } from "../model/ops";
-import { earliestStart, relax } from "../model/schedule";
+import { earliestStart, enforce, relax } from "../model/schedule";
 import { useProject } from "./useProject";
 import { makeAxis, pxPerDay, scaleRows, timeRange, type ZoomLevel } from "./scale";
 import { Icon } from "./icons";
@@ -81,6 +86,14 @@ interface Props {
   zoomValue: number;
   /** Working days (index = getDay()); changing it re-settles every task's dates. */
   workWeek: readonly boolean[];
+  /** Progress handle step, in percent (Preferences → Editing): 5–25, default 10. */
+  progressStep?: number;
+  /** Hotkey that inserts a task after the selected one (Preferences → Editing); Insert always does. */
+  insertKey?: string;
+  /** Length of a new task in working days (Preferences → Editing). */
+  newTaskDays?: number;
+  /** How many steps Undo can go back (Preferences → Editing). */
+  undoLevels?: number;
   /** Changes whenever the holidays change (their dates); like workWeek, re-settles every task. */
   holidaysKey?: string;
   /** Pinch (trackpad) or Ctrl+wheel on the timeline: zoom by this factor (>1 = in). */
@@ -205,9 +218,20 @@ const shortDate = (d: Date) =>
 const fullDate = (d: Date) => `${MONTH_ABBR[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 
 type EditMode = "name" | ColumnId;
-type Editing = { id: Id; mode: EditMode; fresh: boolean; chainPrev: Id | null; caret: "start" | "all" | number };
+type Editing = {
+  id: Id;
+  mode: EditMode;
+  fresh: boolean;
+  chainPrev: Id | null;
+  caret: "start" | "all" | number;
+  /** Added by the ⋯ menu's + (chained in): Enter keeps inserting; Escape puts `restore` back. */
+  insert?: boolean;
+  /** Drawn on the timeline: a stand-alone task; Enter just saves (no next row, no links). */
+  single?: boolean;
+  restore?: Link | null;
+};
 type BarDrag = { id: Id; mode: "move" | "resize-l" | "resize-r"; x0: number; delta: number; active: boolean };
-type LinkDrag = { source: Id; side: "start" | "end"; x0: number; y0: number; x: number; y: number };
+type LinkDrag = { source: Id; side: "start" | "end"; x0: number; y0: number; x: number; y: number; target?: Id };
 type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
 
 /**
@@ -215,7 +239,9 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holidaysKey = "", onPinch, onError, onReady, onHistory }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holidaysKey = "", progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, onPinch, onError, onReady, onHistory }: Props) {
+  setNewTaskDays(newTaskDays); // module settings read by createTask and History
+  setUndoLevels(undoLevels);
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -279,6 +305,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
       anchor.current = selected;
     }
   }, [selected]);
+  /** A task just named with Enter: it stays selected, and Enter (or I) adds the next one after it. */
+  const continueFrom = useRef<{ id: Id; insert: boolean } | null>(null);
+  if (continueFrom.current && continueFrom.current.id !== selected) continueFrom.current = null;
   const isSel = (id: Id) => id === selected || extra.has(id);
   /** Select the visible rows from the anchor to `id` (inclusive), focusing `id`. */
   const selectRange = useCallback(
@@ -476,12 +505,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
     return () => onReady?.(null);
   }, [onReady]);
   useEffect(() => {
-    if (import.meta.env.DEV) (window as any).__chart = { project: () => proj.current(), rows: () => visibleRows(proj.current()!) };
+    if (import.meta.env.DEV) (window as any).__chart = { project: () => proj.current(), rows: () => visibleRows(proj.current()!), continuing: () => !!continueFrom.current };
   }, [proj]);
 
   // ---- inline entry ------------------------------------------------------------------
   const startEdit = useCallback(
-    (id: Id, mode: EditMode, opts: { fresh?: boolean; chainPrev?: Id | null } = {}) => {
+    (id: Id, mode: EditMode, opts: { fresh?: boolean; chainPrev?: Id | null; insert?: boolean; restore?: Link | null; single?: boolean } = {}) => {
       const p = proj.current();
       const t = p?.tasks[id];
       if (!p || !t) return;
@@ -496,7 +525,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
       setDraft(value);
       setInvalid(null);
       setSelected(id);
-      setEditing({ id, mode, fresh: !!opts.fresh, chainPrev: opts.chainPrev ?? null, caret: value ? "all" : "start" });
+      setEditing({ id, mode, fresh: !!opts.fresh, chainPrev: opts.chainPrev ?? null, caret: value ? "all" : "start", insert: opts.insert, restore: opts.restore, single: opts.single });
       setFocusTick((n) => n + 1);
     },
     [proj],
@@ -585,7 +614,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
           if (!d.tasks[e.id]) return;
           if (draft.trim()) applyEntry(d, e.id, problem ? { ...parsed, error: problem } : parsed);
           // A chained row with no start typed follows the previous task.
-          if (e.chainPrev && !parsed.start && d.tasks[e.chainPrev] && !isAncestor(d.project, e.chainPrev, e.id)) {
+          // (Not after a group: groups take no dependencies.)
+          if (e.chainPrev && !parsed.start && d.tasks[e.chainPrev] && !hasKids(d.project, e.chainPrev) && !isAncestor(d.project, e.chainPrev, e.id)) {
             addLink(d, e.chainPrev, e.id, FS);
             // Sit right where the link allows (a milestone lands on the previous task's last day).
             const at = earliestStart(d.project, e.id);
@@ -594,12 +624,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
         },
         { merge: e.fresh },
       );
-      const next =
-        viaEnter && e.fresh && proj.current()?.tasks[e.id]
-          ? act((d) => createBelow(d, e.id, spanOf(d.project, e.id).end))
-          : null;
-      if (next) startEdit(next, "name", { fresh: true, chainPrev: e.id });
-      else setEditing(null);
+      setEditing(null);
+      if (viaEnter && e.fresh && proj.current()?.tasks[e.id]) {
+        // The new task stays selected; Enter again (or I) adds the next one after it.
+        selectOnly(e.id);
+        continueFrom.current = { id: e.id, insert: !!e.insert };
+      }
     },
     [editing, draft, act, proj, startEdit],
   );
@@ -608,8 +638,22 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
     const e = editing;
     if (!e) return;
     setEditing(null);
-    // Folds into the step that added it, so nothing is left to undo.
-    if (e.fresh) act((d) => deleteTask(d, e.id), { merge: true });
+    // Folds into the step that added it, so nothing is left to undo. An inserted
+    // row also puts back the link it replaced (A → B), then re-checks B.
+    if (e.fresh)
+      act(
+        (d) => {
+          deleteTask(d, e.id);
+          const r = e.restore;
+          if (r && d.tasks[r.source] && d.tasks[r.target] && !d.links[r.id]) {
+            // Deleting the row bridged the chain with a new link; swap it for the original.
+            for (const l of Object.values(d.links)) if (l.source === r.source && l.target === r.target) d.removeLink(l.id);
+            d.putLink(r);
+            enforce(d, [r.target]);
+          }
+        },
+        { merge: true },
+      );
   }, [editing, act]);
 
   useEffect(() => {
@@ -690,6 +734,16 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
         }
         return;
       }
+      // Insert (or the "i" hotkey, settable in Preferences): a new task chained in
+      // after the selected one, or at the end of the list with nothing selected.
+      if (!mod && !ev.altKey && !typing && (ev.key === "Insert" || (!ev.shiftKey && insertKey && k === insertKey))) {
+        ev.preventDefault();
+        const sel = selected && proj.current()?.tasks[selected] ? selected : null;
+        if (!sel) return addAtEndRef.current();
+        const ins = act((d) => insertAfter(d, sel));
+        if (ins) startEdit(ins.id, "name", { fresh: true, insert: true, restore: ins.replaced });
+        return;
+      }
       if (!["Tab", "ArrowUp", "ArrowDown", "Enter", "Escape", "Delete", "Backspace"].includes(ev.key)) return;
       if (mod && ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
       if (typing) return;
@@ -715,7 +769,18 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
         ev.preventDefault();
         // Nothing selected: Enter adds a task at the end. Selected: edit its name.
         if (!selected || !proj.current()?.tasks[selected]) addAtEndRef.current();
-        else startEdit(selected, "name");
+        else if (continueFrom.current?.id === selected) {
+          // Just named: Enter adds the next task after it.
+          const from = continueFrom.current;
+          continueFrom.current = null;
+          if (from.insert) {
+            const ins = act((d) => insertAfter(d, from.id));
+            if (ins) startEdit(ins.id, "name", { fresh: true, insert: true, restore: ins.replaced });
+          } else {
+            const next = act((d) => createBelow(d, from.id, spanOf(d.project, from.id).end));
+            if (next) startEdit(next, "name", { fresh: true, chainPrev: hasKids(proj.current()!, from.id) ? null : from.id });
+          }
+        } else startEdit(selected, "name");
         return;
       }
       const up = ev.key === "ArrowUp";
@@ -759,14 +824,63 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [editing, selected, extra, run, proj, startEdit, act, toast, selectRange]);
+  }, [editing, selected, extra, run, proj, startEdit, act, toast, selectRange, insertKey]);
 
   // ---- tasklist actions -------------------------------------------------------------
+  /**
+   * A new task at the end of the list. An empty project's first task starts
+   * today; otherwise it's tacked onto the end: it starts where the last task
+   * finishes and the last task gates it (unless you type a start date).
+   */
   const addAtEnd = () => {
-    const id = act((d) => createTask(d, { parentId: null }));
-    if (id) startEdit(id, "name", { fresh: true });
+    const p = proj.current();
+    const order: Id[] = [];
+    const walk = (parent: Id | null) => {
+      if (!p) return;
+      for (const t of childrenOf(p, parent)) {
+        order.push(t.id);
+        walk(t.id);
+      }
+    };
+    walk(null);
+    const last = p ? order.filter((x) => !hasKids(p, x)).pop() : undefined; // last plain task, groups take no links
+    const id = act((d) => createTask(d, { parentId: null, start: last ? spanOf(d.project, last).end : undefined }));
+    if (id) startEdit(id, "name", { fresh: true, chainPrev: last ?? null });
   };
   addAtEndRef.current = addAtEnd;
+
+  // Drawing a new task: drag across the empty timeline below the last task, from a
+  // start day to an end day (either way); on release it's added there, name field open.
+  const [draw, setDraw] = useState<{ a: number; b: number } | null>(null); // day indexes from range.start
+  const onTimelineDown = (ev: React.PointerEvent) => {
+    setSelected(null);
+    if (ev.button !== 0 || editing) return;
+    const r = timelineRef.current!.getBoundingClientRect();
+    if (ev.clientY - r.top < bodyH) return; // only below the last task
+    const dayAt = (clientX: number) => Math.floor(axisRef.current.at(clientX - r.left));
+    const a = dayAt(ev.clientX), x0 = ev.clientX;
+    let cur: { a: number; b: number } | null = null;
+    const move = (e: PointerEvent) => {
+      if (!cur && Math.abs(e.clientX - x0) < 4) return; // a click, not a drag
+      cur = { a, b: dayAt(e.clientX) };
+      setDraw(cur);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setDraw(null);
+      if (!cur) return;
+      const lo = addDays(range.start, Math.min(cur.a, cur.b)), hi = addDays(range.start, Math.max(cur.a, cur.b));
+      const id = act((d) => {
+        const nid = createTask(d, { parentId: null, start: lo });
+        resize(d, nid, d.task(nid).start, workdaysThrough(d.task(nid).start, hi < d.task(nid).start ? d.task(nid).start : hi));
+        return nid;
+      });
+      if (id) startEdit(id, "name", { fresh: true, single: true }); // stands alone: no links, no next row
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   /** New task right below `id`, at its level, ready to type. */
   const addBelow = (id: Id) => {
     const nid = act((d) => createBelow(d, id));
@@ -776,8 +890,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   const onMenu = async (action: string, id: Id) => {
     switch (action) {
       case "add": {
-        const nid = act((d) => createBelow(d, id));
-        if (nid) startEdit(nid, "name", { fresh: true });
+        // Chained in: starts where this one ends, gated by it, and gating the next one.
+        const ins = act((d) => insertAfter(d, id));
+        if (ins) startEdit(ins.id, "name", { fresh: true, insert: true, restore: ins.replaced });
         break;
       }
       case "indent": run((d) => indent(d, id)); break;
@@ -850,14 +965,15 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   }, [rowDragging, rows, rowIndex, run, proj]);
 
   // ---- timeline: bar drag / resize ---------------------------------------------------------
-  // Drag the little handle on a bar's bottom edge to set its progress (5% steps).
+  // Drag the little handle on a bar's bottom edge to set its progress (in Preferences' steps).
   const onProgressDown = (ev: React.PointerEvent, id: Id) => {
     if (ev.button !== 0) return;
     ev.stopPropagation();
     ev.preventDefault();
     setSelected(id);
     const bar = (ev.currentTarget as HTMLElement).closest(".gd-bar")!.getBoundingClientRect();
-    const valueAt = (x: number) => Math.max(0, Math.min(1, Math.round(((x - bar.left) / bar.width) * 20) / 20));
+    const steps = Math.round(100 / progressStep); // e.g. 10% → 10 steps
+    const valueAt = (x: number) => Math.max(0, Math.min(1, Math.round(((x - bar.left) / bar.width) * steps) / steps));
     let value = valueAt(ev.clientX);
     setProgDrag({ id, value });
     const move = (e: PointerEvent) => {
@@ -961,7 +1077,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
       const cur = linkDragLive.current;
       if (!cur) return;
       const p = toTimeline(ev.clientX, ev.clientY);
-      setLinkDragBoth({ ...cur, x: p.x, y: p.y });
+      // The bar under the cursor, if it can take this link (not itself, not a group).
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-bar-id]") as HTMLElement | null;
+      const over = el?.dataset.barId;
+      const pr = proj.current();
+      const target = over && over !== cur.source && pr && !hasKids(pr, over) ? over : undefined;
+      setLinkDragBoth({ ...cur, x: p.x, y: p.y, target });
     };
     const up = (ev: PointerEvent) => {
       const l = linkDragLive.current;
@@ -1125,7 +1246,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   const lanes = dropLanes(links, (id) => barBox(project, id), (id) => isMilestone(project, id)); // link id → x where it drops
 
   return (
-    <div className={`gd-root${barDrag ? " dragging-bar" : ""}`} style={{ ["--row-h" as any]: `${ROW_H}px`, ["--header-h" as any]: `${headerH}px` }}>
+    <div className={`gd-root${barDrag ? " dragging-bar" : ""}${linkDrag ? " linking" : ""}`} style={{ ["--row-h" as any]: `${ROW_H}px`, ["--header-h" as any]: `${headerH}px` }}>
     <div className="gd-chart" ref={scrollRef}>
       <div
         className="gd-canvas"
@@ -1348,7 +1469,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
           className="gd-timeline"
           ref={timelineRef}
           style={{ minHeight: bodyH }}
-          onPointerDown={() => setSelected(null)}
+          onPointerDown={onTimelineDown}
         >
           {scale[scale.length - 1].cells.map((c) => (
             <div
@@ -1361,15 +1482,29 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
             <div key={r.task.id} className={`gd-row-bg${isSel(r.task.id) ? " selected" : ""}`} style={{ top: i * ROW_H, height: ROW_H }} />
           ))}
           <div className="gd-today" style={{ left: xOf(today), width: xOf(addDays(today, 1)) - xOf(today), height: bodyH }} title="Today" />
+          {draw && (() => {
+            const lo = Math.min(draw.a, draw.b), hi = Math.max(draw.a, draw.b);
+            const left = axis.xAt(lo), right = axis.xAt(hi + 1);
+            const s = addDays(range.start, lo), e = addDays(range.start, hi);
+            return (
+              <div className="gd-draw" style={{ left, width: right - left, top: rows.length * ROW_H + (ROW_H - 1 - BAR_H) / 2, height: BAR_H }}>
+                <span>{mmdd(s)}</span>
+                {hi > lo && <span>{mmdd(e)}</span>}
+              </div>
+            );
+          })()}
           {/* Dragging a bar's edge up against a holiday: a dotted box over the holiday in that row, named. */}
           {barDrag && barDrag.mode !== "move" && rowIndex.has(barDrag.id) &&
             edgeHolidays(shownSpan(project, barDrag.id), barDrag.mode === "resize-r" ? 1 : -1).map((h) => {
               const left = xOf(h.start);
+              const width = xOf(addDays(h.end, 1)) - left;
+              // Too long for one line at 10px (~5.6px a character)? Smaller, two centred lines.
+              const wrap = h.name.length * 5.6 + 10 > width;
               return (
                 <div
                   key={h.start.getTime()}
-                  className="gd-hol-lane"
-                  style={{ left, width: xOf(addDays(h.end, 1)) - left, top: rowIndex.get(barDrag.id)! * ROW_H + 3, height: ROW_H - 7 }}
+                  className={`gd-hol-lane${wrap ? " wrap" : ""}`}
+                  style={{ left, width, top: rowIndex.get(barDrag.id)! * ROW_H + 3, height: ROW_H - 7 }}
                 >
                   <span>{h.name}</span>
                 </div>
@@ -1384,7 +1519,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
               <div
                 key={t.id}
                 data-bar-id={t.id}
-                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}${barDrag?.id === t.id && barDrag.mode === "resize-l" && edgeHolidays(shownSpan(project, t.id), -1).length ? " name-yields" : ""}`}
+                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}${linkDrag?.target === t.id ? " link-target" : ""}${barDrag?.id === t.id && barDrag.mode === "resize-l" && edgeHolidays(shownSpan(project, t.id), -1).length ? " name-yields" : ""}`}
                 style={{ left: b.left, top: b.top, width: b.width, height: BAR_H, ...cssColor(t.id) }}
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
@@ -1446,7 +1581,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                           </svg>
                         )}
                       </button>
-                      <span className="gd-label">{t.text}</span>
+                      {/* A just-added task shows no name until it's typed (or Enter keeps the default). */}
+                      <span className="gd-label">{editing?.id === t.id && editing.fresh && editing.mode === "name" ? "" : t.text}</span>
                     </span>
                   );
                 })()}
@@ -1466,13 +1602,18 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                     <span className="gd-resize r" onPointerDown={(ev) => onBarPointerDown(ev, t.id, "resize-r")} />
                   </>
                 )}
-                {/* Just outside each end: hovering shows the link circle, dragging from anywhere here links. */}
-                <span className="gd-link-zone start" title="Drag to another task to link" onPointerDown={(ev) => onLinkHandleDown(ev, t.id, "start")}>
-                  <span className="gd-link-handle" />
-                </span>
-                <span className="gd-link-zone end" title="Drag to another task to link" onPointerDown={(ev) => onLinkHandleDown(ev, t.id, "end")}>
-                  <span className="gd-link-handle" />
-                </span>
+                {/* Just outside each end: hovering shows the link circle, dragging from anywhere here links.
+                    Not on groups: they're a visual grouping and take no dependencies. */}
+                {!isSummary && (
+                  <>
+                    <span className="gd-link-zone start" title="Drag to another task to link" onPointerDown={(ev) => onLinkHandleDown(ev, t.id, "start")}>
+                      <span className="gd-link-handle" />
+                    </span>
+                    <span className="gd-link-zone end" title="Drag to another task to link" onPointerDown={(ev) => onLinkHandleDown(ev, t.id, "end")}>
+                      <span className="gd-link-handle" />
+                    </span>
+                  </>
+                )}
               </div>
             );
           })}
@@ -1482,26 +1623,43 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
               const s = barBox(project, l.source);
               const t = barBox(project, l.target);
               if (!s || !t) return null;
-              const { d, head } = linkPath(l.type, s, t, isMilestone(project, l.target), lanes.get(l.id));
+              const { d, head, tip } = linkPath(l.type, s, t, isMilestone(project, l.target), lanes.get(l.id));
+              // The ✕ sits just behind the arrow's point, over the arrowhead.
+              const ox = tip.dir === "left" ? 6 : tip.dir === "right" ? -6 : 0;
+              const oy = tip.dir === "down" ? -6 : tip.dir === "up" ? 6 : 0;
+              const a = project.tasks[l.source]?.text, bName = project.tasks[l.target]?.text;
               return (
-                <g
-                  key={l.id}
-                  className="gd-link"
-                  data-link-id={l.id}
-                  onDoubleClick={async () => {
-                    const a = project.tasks[l.source]?.text, b = project.tasks[l.target]?.text;
-                    if (await confirmDialog(`Delete the dependency "${a}" → "${b}"?`)) act((dd) => deleteLink(dd, l.id));
-                  }}
-                >
-                  <title>{`${project.tasks[l.source]?.text} → ${project.tasks[l.target]?.text} (double-click to delete)`}</title>
+                <g key={l.id} className="gd-link" data-link-id={l.id}>
                   <path d={d} className="gd-link-hit" />
                   <path d={d} className="gd-link-line" />
                   <polyline points={head} className="gd-link-head" />
+                  {/* Hovering the arrowhead turns it into a red ✕; clicking removes the dependency. */}
+                  <g
+                    className="gd-link-end"
+                    transform={`translate(${tip.x + ox} ${tip.y + oy})`}
+                    data-tip={`Remove dependency: ${a} → ${bName}`}
+                    onPointerDown={(ev) => ev.stopPropagation()}
+                    onClick={() => {
+                      act((dd) => deleteLink(dd, l.id));
+                      toast(`Dependency removed · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
+                    }}
+                  >
+                    <circle r="8" className="gd-link-end-hit" />
+                    <path d="M-3.5 -3.5 3.5 3.5M3.5 -3.5 -3.5 3.5" className="gd-link-x" />
+                  </g>
                 </g>
               );
             })}
             {linkDrag && (
-              <line className="gd-link-temp" x1={linkDrag.x0} y1={linkDrag.y0} x2={linkDrag.x} y2={linkDrag.y} />
+              // An inverted L (across, then down/up to the cursor), dashed until it's dropped.
+              <path
+                className="gd-link-temp"
+                d={
+                  Math.abs(linkDrag.y - linkDrag.y0) < 2 || Math.abs(linkDrag.x - linkDrag.x0) < 2
+                    ? `M${linkDrag.x0} ${linkDrag.y0}L${linkDrag.x} ${linkDrag.y}`
+                    : rounded([[linkDrag.x0, linkDrag.y0], [linkDrag.x, linkDrag.y0], [linkDrag.x, linkDrag.y]])
+                }
+              />
             )}
           </svg>
         </div>
@@ -1667,7 +1825,8 @@ function chevron(x: number, y: number, dir: "down" | "up" | "left" | "right"): s
   return `${x + m + b},${y - a} ${x + m},${y} ${x + m + b},${y + a}`;
 }
 
-function linkPath(type: LinkType, s: Box, t: Box, toMilestone = false, dropX?: number): { d: string; head: string } {
+type Tip = { x: number; y: number; dir: "down" | "up" | "left" | "right" };
+function linkPath(type: LinkType, s: Box, t: Box, toMilestone = false, dropX?: number): { d: string; head: string; tip: Tip } {
   if (type === FS || toMilestone) {
     // Into a milestone, every link type drops onto the diamond.
     const x1 = type === SS || type === SF ? s.left : s.right, y1 = s.mid;
@@ -1680,6 +1839,7 @@ function linkPath(type: LinkType, s: Box, t: Box, toMilestone = false, dropX?: n
     return {
       d: rounded([[x1, y1], [xd, y1], [xd, end]]),
       head: chevron(xd, tip, down ? "down" : "up"),
+      tip: { x: xd, y: tip, dir: down ? "down" : "up" },
     };
   }
   const fromX = type === SS || type === SF ? s.left : s.right;
@@ -1689,6 +1849,7 @@ function linkPath(type: LinkType, s: Box, t: Box, toMilestone = false, dropX?: n
   return {
     d: rounded([[fromX, s.mid], [out, s.mid], [out, t.mid], [intoLeft ? toX - HEAD_MITER - 1 : toX + HEAD_MITER + 1, t.mid]]),
     head: chevron(toX, t.mid, intoLeft ? "right" : "left"),
+    tip: { x: toX, y: t.mid, dir: intoLeft ? "right" : "left" },
   };
 }
 

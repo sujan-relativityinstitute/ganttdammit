@@ -83,10 +83,57 @@ export function loadHolidays(): HolidayRow[] {
 /** What the chart re-settles on: the holidays' dates (not their names). */
 export const holidaysKey = (rows: HolidayRow[]) => rows.map((r) => `${r.start}~${r.end}`).join(",");
 
-type Category = "schedule" | "holidays" | "view";
+const STEP_KEY = "gd.progressStep";
+export const PROGRESS_STEPS = [5, 10, 20, 25] as const;
+/** Progress handle step in percent: 10 by default, 5–25. */
+export function loadProgressStep(): number {
+  try {
+    const v = Number(localStorage.getItem(STEP_KEY));
+    return (PROGRESS_STEPS as readonly number[]).includes(v) ? v : 10;
+  } catch {
+    return 10;
+  }
+}
+
+const INSERT_KEY = "gd.insertKey";
+/** Letters that can be the insert hotkey (none clash with other shortcuts). */
+export const INSERT_KEYS = ["i", "n", "a", "o"] as const;
+export function loadInsertKey(): string {
+  try {
+    const v = localStorage.getItem(INSERT_KEY);
+    return v !== null && (v === "" || (INSERT_KEYS as readonly string[]).includes(v)) ? v : "i";
+  } catch {
+    return "i";
+  }
+}
+
+const DAYS_KEY = "gd.newTaskDays";
+/** Length of a new task in working days: 5 by default, any whole number from 1. */
+export function loadNewTaskDays(): number {
+  try {
+    const v = Number(localStorage.getItem(DAYS_KEY));
+    return Number.isInteger(v) && v >= 1 && v <= 999 ? v : 5;
+  } catch {
+    return 5;
+  }
+}
+
+const UNDO_KEY = "gd.undoLevels";
+/** Undo levels: 30 by default, any whole number from 1 to 999. */
+export function loadUndoLevels(): number {
+  try {
+    const v = Number(localStorage.getItem(UNDO_KEY));
+    return Number.isInteger(v) && v >= 1 && v <= 999 ? v : 30;
+  } catch {
+    return 30;
+  }
+}
+
+type Category = "schedule" | "holidays" | "editing" | "view";
 const CATEGORIES: { id: Category; label: string }[] = [
   { id: "schedule", label: "Schedule" },
   { id: "holidays", label: "Holidays" },
+  { id: "editing", label: "Editing" },
   { id: "view", label: "View" },
 ];
 
@@ -104,8 +151,16 @@ export function Preferences(props: {
   onHolidays: (rows: HolidayRow[]) => void;
   view: Record<ViewOption, boolean>;
   onView: (v: Record<ViewOption, boolean>) => void;
+  progressStep: number;
+  onProgressStep: (n: number) => void;
+  insertKey: string;
+  onInsertKey: (k: string) => void;
+  newTaskDays: number;
+  onNewTaskDays: (n: number) => void;
+  undoLevels: number;
+  onUndoLevels: (n: number) => void;
 }) {
-  const { workWeek, onChange, holidays, onHolidays, view, onView } = props;
+  const { workWeek, onChange, holidays, onHolidays, view, onView, progressStep, onProgressStep, insertKey, onInsertKey, newTaskDays, onNewTaskDays, undoLevels, onUndoLevels } = props;
   const [open, setOpen] = useState(false);
   const [cat, setCat] = useState<Category>("schedule");
   const root = useRef<HTMLDivElement>(null);
@@ -256,6 +311,120 @@ export function Preferences(props: {
                 <button type="button" className="prefs-hol-add" onClick={addHoliday}>
                   + Add holiday
                 </button>
+              </section>
+            )}
+            {cat === "editing" && (
+              <section aria-label="Editing" className="prefs-rows">
+                <label className="prefs-row">
+                  <span>
+                    <span className="prefs-row-title">New task length</span>
+                    <span className="prefs-row-note">Working days, for a task added without a length</span>
+                  </span>
+                  <input
+                    className="prefs-select prefs-num"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={999}
+                    step={1}
+                    aria-label="New task length in days"
+                    defaultValue={newTaskDays}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      if (!Number.isInteger(n) || n < 1 || n > 999) return;
+                      try {
+                        localStorage.setItem(DAYS_KEY, String(n));
+                      } catch {
+                        /* a per-viewer preference */
+                      }
+                      onNewTaskDays(n);
+                    }}
+                    onBlur={(e) => {
+                      e.target.value = String(newTaskDays); // drop anything that isn't a whole number
+                    }}
+                  />
+                </label>
+                <label className="prefs-row">
+                  <span>
+                    <span className="prefs-row-title">Progress steps</span>
+                    <span className="prefs-row-note">How far the progress triangle moves per step</span>
+                  </span>
+                  <select
+                    className="prefs-select"
+                    aria-label="Progress steps"
+                    value={progressStep}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      try {
+                        localStorage.setItem(STEP_KEY, String(n));
+                      } catch {
+                        /* a per-viewer preference */
+                      }
+                      onProgressStep(n);
+                    }}
+                  >
+                    {PROGRESS_STEPS.map((n) => (
+                      <option key={n} value={n}>
+                        {n}%
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="prefs-row">
+                  <span>
+                    <span className="prefs-row-title">Insert task key</span>
+                    <span className="prefs-row-note">Adds a task after the selected one (or at the end). Insert always does.</span>
+                  </span>
+                  <select
+                    className="prefs-select"
+                    aria-label="Insert task key"
+                    value={insertKey}
+                    onChange={(e) => {
+                      try {
+                        localStorage.setItem(INSERT_KEY, e.target.value);
+                      } catch {
+                        /* a per-viewer preference */
+                      }
+                      onInsertKey(e.target.value);
+                    }}
+                  >
+                    {INSERT_KEYS.map((k) => (
+                      <option key={k} value={k}>
+                        {k.toUpperCase()}
+                      </option>
+                    ))}
+                    <option value="">Off</option>
+                  </select>
+                </label>
+                <label className="prefs-row">
+                  <span>
+                    <span className="prefs-row-title">Undo levels</span>
+                    <span className="prefs-row-note">How many steps ⌘Z can go back</span>
+                  </span>
+                  <input
+                    className="prefs-select prefs-num"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={999}
+                    step={1}
+                    aria-label="Undo levels"
+                    defaultValue={undoLevels}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      if (!Number.isInteger(n) || n < 1 || n > 999) return;
+                      try {
+                        localStorage.setItem(UNDO_KEY, String(n));
+                      } catch {
+                        /* a per-viewer preference */
+                      }
+                      onUndoLevels(n);
+                    }}
+                    onBlur={(e) => {
+                      e.target.value = String(undoLevels);
+                    }}
+                  />
+                </label>
               </section>
             )}
             {cat === "view" && (

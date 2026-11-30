@@ -14,6 +14,8 @@ import {
   createTask,
   deleteTask,
   indent,
+  insertAfter,
+  moveTo,
   indentMany,
   outdentMany,
   moveStep,
@@ -187,16 +189,32 @@ describe("dependencies", () => {
     expect(span(p, ids.B)).toBe("12/9-12/11");
   });
 
-  it("summary as successor shifts its subtasks together", () => {
+  it("groups take no dependencies: links to or from a group are refused", () => {
     const { project, ids } = build((d, ids) => {
       task(d, ids, "A", D(12, 1), 5);
       task(d, ids, "P", D(12, 1), 1);
       task(d, ids, "X", D(11, 29), 2, "P");
-      task(d, ids, "Y", D(12, 1), 2, "P");
     });
-    const p = edit(project, (d) => addLink(d, ids.A, ids.P)).project;
-    expect(span(p, ids.X)).toBe("12/6-12/7");
-    expect(span(p, ids.Y)).toBe("12/8-12/9");
+    edit(project, (d) => {
+      expect(addLink(d, ids.A, ids.P).error).toMatch(/Groups/);
+      expect(addLink(d, ids.P, ids.A).error).toMatch(/Groups/);
+      expect(addLink(d, ids.A, ids.X).error).toBeUndefined(); // a task inside: fine
+    });
+  });
+
+  it("indenting a task under a gated task: the gate (and links out) move to the indented task", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 5);
+      task(d, ids, "B", D(12, 1), 2); // gated by A
+      task(d, ids, "k", D(12, 1), 1);
+      task(d, ids, "Z", D(12, 1), 1); // follows B
+      addLink(d, ids.A, ids.B);
+      addLink(d, ids.B, ids.Z);
+    });
+    const p = edit(project, (d) => moveTo(d, ids.k, ids.B, 0)).project; // k under B: B becomes a group
+    const ls = Object.values(p.links).map((l) => `${p.tasks[l.source].text}>${p.tasks[l.target].text}`).sort();
+    expect(ls).toEqual(["A>k", "k>Z"]);
+    expect(span(p, ids.k)).toBe("12/6-12/6"); // the gate applies to k now
   });
 
   it("SS and FF with lag", () => {
@@ -224,8 +242,8 @@ describe("dependencies", () => {
     });
     edit(project, (d) => {
       expect(addLink(d, ids.B, ids.A).error).toMatch(/loop/);
-      expect(addLink(d, ids.B, ids.P).error).toMatch(/loop/); // P contains K which feeds A
-      expect(addLink(d, ids.P, ids.K).error).toMatch(/parent/);
+      expect(addLink(d, ids.B, ids.K).error).toMatch(/loop/); // K feeds A
+      expect(addLink(d, ids.P, ids.K).error).toMatch(/parent|Groups/);
     });
   });
 
@@ -263,16 +281,19 @@ describe("removing a dependency", () => {
     return { p: r.project, id };
   };
 
-  it("pushed tasks snap back, and so does everything downstream", () => {
+  it("a task with no gates left stays where it is, and so does everything after it", () => {
     const { project, ids } = chain();
-    let { p } = link(project, ids.B, ids.C); // C pushed to 12/4 (already there)
+    let { p } = link(project, ids.B, ids.C);
     const ab = link(p, ids.A, ids.B);
     p = ab.p;
     expect(span(p, ids.B)).toBe("12/6-12/7");
     expect(span(p, ids.C)).toBe("12/8-12/8");
     p = edit(p, (d) => deleteLink(d, ab.id)).project;
+    expect(span(p, ids.B)).toBe("12/6-12/7");
+    expect(span(p, ids.C)).toBe("12/8-12/8");
+    // …and it's free to move earlier now
+    p = edit(p, (d) => moveDates(d, ids.B, D(12, 2))).project;
     expect(span(p, ids.B)).toBe("12/2-12/3");
-    expect(span(p, ids.C)).toBe("12/4-12/4");
   });
 
   it("a task held by another dependency comes back only as far as that allows", () => {
@@ -291,34 +312,21 @@ describe("removing a dependency", () => {
     expect(span(p, ids.B)).toBe("12/10-12/11");
   });
 
-  it("deleting the gating task frees its dependents too", () => {
+  it("deleting the gating task leaves its dependent where it is", () => {
     const { project, ids } = chain();
     const { p } = link(project, ids.A, ids.B);
     const q = edit(p, (d) => deleteTask(d, ids.A)).project;
-    expect(span(q, ids.B)).toBe("12/2-12/3");
+    expect(span(q, ids.B)).toBe("12/6-12/7");
   });
 
-  it("a summary pushed as a whole comes back as a whole", () => {
-    const { project, ids } = build((d, ids) => {
-      task(d, ids, "A", D(12, 1), 5);
-      task(d, ids, "S", D(12, 1), 1);
-      task(d, ids, "s1", D(12, 2), 1, "S");
-      task(d, ids, "s2", D(12, 3), 2, "S");
-    });
-    const ab = link(project, ids.A, ids.S);
-    expect(span(ab.p, ids.S)).toBe("12/6-12/8");
-    const p = edit(ab.p, (d) => deleteLink(d, ab.id)).project;
-    expect(span(p, ids.s1)).toBe("12/2-12/2");
-    expect(span(p, ids.s2)).toBe("12/3-12/4");
-  });
-
-  it("resizing only the end doesn't forget where a pushed task was", () => {
+  it("with another gate left, a task snaps back to the latest remaining one", () => {
     const { project, ids } = chain();
-    const ab = link(project, ids.A, ids.B);
-    let p = edit(ab.p, (d) => resize(d, ids.B, D(12, 6), 4)).project;
-    p = edit(p, (d) => deleteLink(d, ab.id)).project;
-    expect(span(p, ids.B)).toBe("12/2-12/5");
+    let { p } = link(project, ids.X, ids.B); // X ends 12/3 → B from 12/4
+    const ab = link(p, ids.A, ids.B); // A ends 12/5 → B from 12/6
+    p = edit(ab.p, (d) => deleteLink(d, ab.id)).project;
+    expect(span(p, ids.B)).toBe("12/4-12/5"); // back to X's gate
   });
+
 });
 
 describe("quick entry", () => {
@@ -506,11 +514,69 @@ describe("delete several", () => {
     const r = edit(project, (d) => deleteMany(d, [ids.A, ids.P]));
     expect(outline(r.project)).toEqual(["B", "C"]);
     expect(Object.keys(r.project.links)).toHaveLength(0);
-    expect(r.project.tasks[ids.B].start).toEqual(D(12, 1)); // freed: back to where it was put
+    expect(r.project.tasks[ids.B].start).toEqual(D(12, 4)); // freed, no gates left: stays where it was
     // undo = put back the "before" rows the edit touched (as History does)
     const h = new History();
     h.record(project, r.project, r.diff);
     const back = h.undo(r.project)!.project;
     expect(back).toEqual(project);
+  });
+});
+
+describe("insert into the chain (⋯ +)", () => {
+  const chain3 = () =>
+    build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 2);
+      task(d, ids, "B", D(12, 1), 2);
+      task(d, ids, "C", D(12, 1), 1);
+      addLink(d, ids.A, ids.B);
+    });
+  const linksOf = (p: Project) => Object.values(p.links).map((l) => `${p.tasks[l.source].text}>${p.tasks[l.target].text}`).sort();
+  it("A → B becomes A → new → B; the new task starts where A ends and B moves after it", () => {
+    const { project, ids } = chain3();
+    let nid = "";
+    const p = edit(project, (d) => {
+      nid = insertAfter(d, ids.A).id;
+      d.updateTask(nid, { text: "N" });
+    }).project;
+    expect(outline(p)).toEqual(["A", "N", "B", "C"]);
+    expect(linksOf(p)).toEqual(["A>N", "N>B"]);
+    expect(span(p, nid)).toBe("12/3-12/7"); // default 5 days, from the day after A
+    expect(span(p, ids.B)).toBe("12/8-12/9");
+  });
+  it("without an existing link, the new task still gates the next one", () => {
+    const { project, ids } = chain3();
+    const p = edit(project, (d) => d.updateTask(insertAfter(d, ids.B).id, { text: "N" })).project;
+    expect(linksOf(p)).toEqual(["A>B", "B>N", "N>C"]);
+  });
+  it("at the end of a nest there's no next task to gate", () => {
+    const { project, ids } = chain3();
+    const p = edit(project, (d) => d.updateTask(insertAfter(d, ids.C).id, { text: "N" })).project;
+    expect(linksOf(p)).toEqual(["A>B", "C>N"]);
+  });
+});
+
+describe("deleting from a chain bridges it", () => {
+  it("A → N → B, delete N: A → B, and B stays after A", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 3);
+      task(d, ids, "N", D(12, 1), 2);
+      task(d, ids, "B", D(12, 1), 2);
+      addLink(d, ids.A, ids.N);
+      addLink(d, ids.N, ids.B);
+    });
+    const p = edit(project, (d) => deleteTask(d, ids.N)).project;
+    expect(Object.values(p.links).map((l) => `${p.tasks[l.source].text}>${p.tasks[l.target].text}`)).toEqual(["A>B"]);
+    expect(span(p, ids.B)).toBe("12/4-12/5");
+  });
+  it("several in a row deleted together: still bridged", () => {
+    const { project, ids } = build((d, ids) => {
+      for (const n of ["A", "M", "N", "B"]) task(d, ids, n, D(12, 1), 1);
+      addLink(d, ids.A, ids.M);
+      addLink(d, ids.M, ids.N);
+      addLink(d, ids.N, ids.B);
+    });
+    const p = edit(project, (d) => deleteMany(d, [ids.M, ids.N])).project;
+    expect(Object.values(p.links).map((l) => `${p.tasks[l.source].text}>${p.tasks[l.target].text}`)).toEqual(["A>B"]);
   });
 });

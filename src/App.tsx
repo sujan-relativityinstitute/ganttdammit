@@ -8,7 +8,7 @@ import { ProjectPicker } from "./ProjectPicker";
 import { Icon } from "./chart/icons";
 import { ThemeToggle } from "./ThemeToggle";
 import { Tooltips } from "./Tooltips";
-import { Preferences, holidaysKey, loadHolidays, loadView, loadWorkWeek } from "./Preferences";
+import { Preferences, holidaysKey, loadHolidays, loadInsertKey, loadNewTaskDays, loadUndoLevels, loadProgressStep, loadView, loadWorkWeek } from "./Preferences";
 import "./App.css";
 import logo from "../logo.svg";
 
@@ -64,6 +64,10 @@ export default function App() {
     setZoomValue(z.value);
   }, []);
   const [workWeek, setWorkWeekState] = useState(loadWorkWeek); // also applies it to the scheduling maths
+  const [progressStep, setProgressStep] = useState(loadProgressStep);
+  const [insertKey, setInsertKey] = useState(loadInsertKey);
+  const [newTaskDays, setNewTaskDays] = useState(loadNewTaskDays);
+  const [undoLevels, setUndoLevels] = useState(loadUndoLevels);
   const [view, setView] = useState(loadView); // View switches: gridlines, lighter bars on days off
   const [holidays, setHolidaysState] = useState(loadHolidays); // also applies them to the scheduling maths
   const [error, setError] = useState<string | null>(null);
@@ -179,7 +183,7 @@ export default function App() {
         <button onClick={onImport}>Import…</button>
         <button onClick={onExport} disabled={!current}>Export…</button>
         <span className="spacer" />
-        <Preferences workWeek={workWeek} onChange={setWorkWeekState} holidays={holidays} onHolidays={setHolidaysState} view={view} onView={setView} />
+        <Preferences workWeek={workWeek} onChange={setWorkWeekState} holidays={holidays} onHolidays={setHolidaysState} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} />
         <ThemeToggle />
 
         <div className="zoom-control">
@@ -222,6 +226,10 @@ export default function App() {
             onPinch={onPinch}
             workWeek={workWeek}
             holidaysKey={holidaysKey(holidays)}
+            progressStep={progressStep}
+            insertKey={insertKey}
+            newTaskDays={newTaskDays}
+            undoLevels={undoLevels}
             onError={report}
             onReady={setChartApi}
             onHistory={setHistory}

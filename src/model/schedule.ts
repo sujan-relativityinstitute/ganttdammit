@@ -160,6 +160,34 @@ export function relax(d: Draft, seeds: Iterable<Id>): EnforceResult {
   return enforce(d, down);
 }
 
+/**
+ * After links into `freed` are removed (a link severed, a gating task deleted):
+ *   - a task with other gates left snaps back to the latest of them (never
+ *     later than it is now);
+ *   - a task with no gates left stays exactly where it is (that becomes its
+ *     placed position).
+ * Tasks it gates follow it back if it moved (as when a gate is dragged earlier).
+ */
+export function settleFreed(d: Draft, freed: Iterable<Id>): EnforceResult {
+  const moved: Id[] = [];
+  for (const id of new Set(freed)) {
+    const t = d.tasks[id];
+    if (!t || hasChildren(d.project, id)) continue;
+    const req = earliestStart(d.project, id);
+    if (!req) {
+      if (t.planned.getTime() !== t.start.getTime()) d.updateTask(id, { planned: t.start }); // free now: it stays put
+      continue;
+    }
+    const to = req < t.start ? req : t.start; // snap to the latest remaining gate, never later
+    if (to.getTime() !== t.start.getTime()) {
+      d.updateTask(id, { start: to, planned: t.planned }); // the reverse of a push: keeps where it was placed
+      moved.push(id);
+    }
+  }
+  const downstream = moved.flatMap((id) => outgoingLinks(d.project, id).map((l) => l.target));
+  return downstream.length ? relax(d, downstream) : enforce(d, moved);
+}
+
 /** Tasks whose change can ripple back to themselves (dependency loops). */
 export function tasksInLoops(p: Project): Set<Id> {
   const out = new Set<Id>();
@@ -174,6 +202,20 @@ export function tasksInLoops(p: Project): Set<Id> {
   // task must be left alone too.
   for (const id of [...out]) for (const a of ancestorsOf(p, id)) out.add(a);
   return out;
+}
+
+/**
+ * Remove every link that touches a group (a task with subtasks): groups take no
+ * dependencies. Returns the targets that were freed, to re-settle them.
+ */
+export function dropGroupLinks(d: Draft): Id[] {
+  const freed: Id[] = [];
+  for (const l of Object.values(d.links)) {
+    if (!hasChildren(d.project, l.source) && !hasChildren(d.project, l.target)) continue;
+    d.removeLink(l.id);
+    if (d.tasks[l.target] && !hasChildren(d.project, l.target)) freed.push(l.target);
+  }
+  return freed;
 }
 
 /** Every task in the project, for a whole-project pass (e.g. after loading). */
@@ -212,6 +254,9 @@ export function linkProblem(p: Project, link: Pick<Link, "source" | "target" | "
   const { source, target } = link;
   if (!p.tasks[source] || !p.tasks[target]) return "Both tasks must exist.";
   if (source === target) return "A task can't depend on itself.";
+  // Groups are a visual grouping only: dependencies go between actual tasks.
+  if (hasChildren(p, source) || hasChildren(p, target))
+    return "Groups don't take dependencies: link a task inside it instead.";
   if (isAncestor(p, source, target) || isAncestor(p, target, source))
     return "A task can't depend on its own parent or subtask.";
   if (Object.values(p.links).some((l) => l.source === source && l.target === target))

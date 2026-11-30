@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_WORK_WEEK, setWorkWeek, type WorkWeek } from "./model/calendar";
+import { DEFAULT_WORK_WEEK, setHolidays, setWorkWeek, type WorkWeek } from "./model/calendar";
 
 const KEY = "gd.workweek";
 
@@ -29,14 +29,85 @@ export function loadWorkWeek(): WorkWeek {
   return w;
 }
 
+/** View switches, each on by default and remembered in this browser. */
+export type ViewOption = "gridlines" | "fadeDaysOff";
+const VIEW_KEYS: Record<ViewOption, string> = { gridlines: "gd.gridlines", fadeDaysOff: "gd.fadeDaysOff" };
+export function loadView(): Record<ViewOption, boolean> {
+  const on = (k: ViewOption) => {
+    try {
+      return localStorage.getItem(VIEW_KEYS[k]) !== "off";
+    } catch {
+      return true;
+    }
+  };
+  return { gridlines: on("gridlines"), fadeDaysOff: on("fadeDaysOff") };
+}
+const VIEW_ROWS: { id: ViewOption; title: string; note: string }[] = [
+  { id: "gridlines", title: "Gridlines", note: "Day and row lines, and day-off shading, on the timeline" },
+  { id: "fadeDaysOff", title: "Lighter bars on days off", note: "Where a bar crosses a weekend or holiday, draw that part lighter" },
+];
+
+/** A holiday as stored and edited: dates as "YYYY-MM-DD". */
+export interface HolidayRow {
+  id: string;
+  name: string;
+  start: string;
+  end: string;
+}
+const HOL_KEY = "gd.holidays";
+const fromIso = (s: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+};
+/** Apply holidays to the scheduling maths (rows with a missing date are ignored). */
+function applyHolidays(rows: HolidayRow[]) {
+  setHolidays(
+    rows.flatMap((r) => {
+      const a = fromIso(r.start), b = fromIso(r.end || r.start);
+      return a && b ? [{ id: r.id, name: r.name, start: a, end: b }] : [];
+    }),
+  );
+}
+/** The saved holidays, applied to the scheduling maths. */
+export function loadHolidays(): HolidayRow[] {
+  let rows: HolidayRow[] = [];
+  try {
+    const v = JSON.parse(localStorage.getItem(HOL_KEY) ?? "[]");
+    if (Array.isArray(v)) rows = v.filter((r) => r && typeof r.start === "string");
+  } catch {
+    /* none */
+  }
+  applyHolidays(rows);
+  return rows;
+}
+/** What the chart re-settles on: the holidays' dates (not their names). */
+export const holidaysKey = (rows: HolidayRow[]) => rows.map((r) => `${r.start}~${r.end}`).join(",");
+
+type Category = "schedule" | "holidays" | "view";
+const CATEGORIES: { id: Category; label: string }[] = [
+  { id: "schedule", label: "Schedule" },
+  { id: "holidays", label: "Holidays" },
+  { id: "view", label: "View" },
+];
+
 /**
- * Preferences: a ⚙ button with a small panel. For now it holds the scheduling
- * rules: which days are working days. Durations and dependency lags count
- * working days, and tasks start on them.
+ * Preferences: a ⚙ button with a panel. Categories down the left switch on
+ * hover (or click); the chosen category's settings sit on the right.
+ *   Schedule: which days are working days (durations and lags count them).
+ *   Holidays: any number of named date ranges that are days off too.
+ *   View: timeline gridlines on or off.
  */
-export function Preferences(props: { workWeek: WorkWeek; onChange: (w: WorkWeek) => void }) {
-  const { workWeek, onChange } = props;
+export function Preferences(props: {
+  workWeek: WorkWeek;
+  onChange: (w: WorkWeek) => void;
+  holidays: HolidayRow[];
+  onHolidays: (rows: HolidayRow[]) => void;
+  view: Record<ViewOption, boolean>;
+  onView: (v: Record<ViewOption, boolean>) => void;
+}) {
+  const { workWeek, onChange, holidays, onHolidays, view, onView } = props;
   const [open, setOpen] = useState(false);
+  const [cat, setCat] = useState<Category>("schedule");
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,7 +124,7 @@ export function Preferences(props: { workWeek: WorkWeek; onChange: (w: WorkWeek)
     };
   }, [open]);
 
-  const toggle = (day: number) => {
+  const toggleDay = (day: number) => {
     const next = workWeek.map((on, i) => (i === day ? !on : on));
     if (!next.some(Boolean)) return; // keep at least one working day
     setWorkWeek(next);
@@ -64,7 +135,41 @@ export function Preferences(props: { workWeek: WorkWeek; onChange: (w: WorkWeek)
     }
     onChange(next);
   };
+  const setOption = (k: ViewOption, on: boolean) => {
+    try {
+      localStorage.setItem(VIEW_KEYS[k], on ? "on" : "off");
+    } catch {
+      /* a per-viewer preference */
+    }
+    onView({ ...view, [k]: on });
+  };
   const count = workWeek.filter(Boolean).length;
+  const saveHolidays = (rows: HolidayRow[]) => {
+    applyHolidays(rows);
+    try {
+      localStorage.setItem(HOL_KEY, JSON.stringify(rows));
+    } catch {
+      /* a per-viewer preference */
+    }
+    onHolidays(rows);
+  };
+  const editHoliday = (id: string, patch: Partial<HolidayRow>) =>
+    saveHolidays(
+      holidays.map((r) => {
+        if (r.id !== id) return r;
+        const next = { ...r, ...patch };
+        // An end before the start follows the start (a one-day holiday).
+        if (next.start && next.end && next.end < next.start) next.end = next.start;
+        if (patch.start && !r.end) next.end = patch.start;
+        return next;
+      }),
+    );
+  const addHoliday = () => {
+    const today = new Date();
+    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    saveHolidays([...holidays, { id: crypto.randomUUID(), name: "", start: iso, end: iso }]);
+    requestAnimationFrame(() => (document.querySelector(".prefs-hol-row:last-child .prefs-hol-name") as HTMLInputElement | null)?.focus());
+  };
 
   return (
     <div className="prefs" ref={root}>
@@ -83,27 +188,99 @@ export function Preferences(props: { workWeek: WorkWeek; onChange: (w: WorkWeek)
       </button>
       {open && (
         <div className="prefs-panel" role="dialog" aria-label="Preferences">
-          <div className="prefs-title">Preferences</div>
-          <div className="prefs-label">Working days</div>
-          <div className="prefs-days" role="group" aria-label="Working days">
-            {DAYS.map(([d, name]) => (
+          <nav className="prefs-cats" aria-label="Categories">
+            <div className="prefs-title">Preferences</div>
+            {CATEGORIES.map((c) => (
               <button
-                key={d}
+                key={c.id}
                 type="button"
-                className={workWeek[d] ? "on" : ""}
-                aria-pressed={workWeek[d]}
-                title={workWeek[d] ? `${name}: working day` : `${name}: day off`}
-                onClick={() => toggle(d)}
+                className={`prefs-cat${cat === c.id ? " on" : ""}`}
+                aria-current={cat === c.id}
+                onMouseEnter={() => setCat(c.id)}
+                onFocus={() => setCat(c.id)}
+                onClick={() => setCat(c.id)}
               >
-                {name}
+                {c.label}
               </button>
             ))}
+          </nav>
+          <div className="prefs-body">
+            {cat === "schedule" && (
+              <section aria-label="Schedule">
+                <div className="prefs-label">Working days</div>
+                <div className="prefs-days" role="group" aria-label="Working days">
+                  {DAYS.map(([d, name]) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className={workWeek[d] ? "on" : ""}
+                      aria-pressed={workWeek[d]}
+                      title={workWeek[d] ? `${name}: working day` : `${name}: day off`}
+                      onClick={() => toggleDay(d)}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+                <p className="prefs-note">
+                  Durations and dependency lags count working days ({count} a week). With Mon–Fri, 5 days
+                  started on a Tuesday ends the next Monday. Tasks start on working days; days off are
+                  narrower, shaded, and show no date.
+                </p>
+              </section>
+            )}
+            {cat === "holidays" && (
+              <section aria-label="Holidays">
+                <div className="prefs-label">Holidays: days off, not counted in durations</div>
+                {holidays.length > 0 && (
+                  <div className="prefs-hols">
+                    {holidays.map((h) => (
+                      <div key={h.id} className="prefs-hol-row">
+                        <input
+                          className="prefs-hol-name"
+                          placeholder="Name, e.g. Chinese NY"
+                          value={h.name}
+                          aria-label="Holiday name"
+                          onChange={(e) => editHoliday(h.id, { name: e.target.value })}
+                        />
+                        <input type="date" value={h.start} aria-label="First day" title="First day" onChange={(e) => editHoliday(h.id, { start: e.target.value })} />
+                        <span className="prefs-hol-to">–</span>
+                        <input type="date" value={h.end} aria-label="Last day" title="Last day" onChange={(e) => editHoliday(h.id, { end: e.target.value })} />
+                        <button type="button" className="prefs-hol-del" title="Remove holiday" aria-label="Remove holiday" onClick={() => saveHolidays(holidays.filter((r) => r.id !== h.id))}>
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button type="button" className="prefs-hol-add" onClick={addHoliday}>
+                  + Add holiday
+                </button>
+              </section>
+            )}
+            {cat === "view" && (
+              <section aria-label="View" className="prefs-rows">
+                {VIEW_ROWS.map((r) => (
+                  <label key={r.id} className="prefs-row">
+                    <span>
+                      <span className="prefs-row-title">{r.title}</span>
+                      <span className="prefs-row-note">{r.note}</span>
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={view[r.id]}
+                      aria-label={r.title}
+                      className={`prefs-switch${view[r.id] ? " on" : ""}`}
+                      onClick={() => setOption(r.id, !view[r.id])}
+                    >
+                      <span />
+                    </button>
+                  </label>
+                ))}
+              </section>
+            )}
           </div>
-          <p className="prefs-note">
-            Durations and dependency lags count working days ({count} a week). With Mon–Fri, 5 days
-            started on a Tuesday ends the next Monday. Tasks start on working days, and days off are
-            shaded on the timeline.
-          </p>
         </div>
       )}
     </div>

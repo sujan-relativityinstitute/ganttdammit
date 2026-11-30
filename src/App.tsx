@@ -8,7 +8,7 @@ import { ProjectPicker } from "./ProjectPicker";
 import { Icon } from "./chart/icons";
 import { ThemeToggle } from "./ThemeToggle";
 import { Tooltips } from "./Tooltips";
-import { Preferences, loadWorkWeek } from "./Preferences";
+import { Preferences, holidaysKey, loadHolidays, loadView, loadWorkWeek } from "./Preferences";
 import "./App.css";
 import logo from "../logo.svg";
 
@@ -64,6 +64,8 @@ export default function App() {
     setZoomValue(z.value);
   }, []);
   const [workWeek, setWorkWeekState] = useState(loadWorkWeek); // also applies it to the scheduling maths
+  const [view, setView] = useState(loadView); // View switches: gridlines, lighter bars on days off
+  const [holidays, setHolidaysState] = useState(loadHolidays); // also applies them to the scheduling maths
   const [error, setError] = useState<string | null>(null);
   const [chartApi, setChartApi] = useState<ChartApi | null>(null);
   const [history, setHistory] = useState({ canUndo: false, canRedo: false });
@@ -139,7 +141,7 @@ export default function App() {
   });
 
   return (
-    <div className="app">
+    <div className={`app${view.gridlines ? "" : " no-grid"}${view.fadeDaysOff ? "" : " no-fade"}`}>
       <Tooltips />
       <header className="toolbar">
         <Brand />
@@ -177,7 +179,7 @@ export default function App() {
         <button onClick={onImport}>Import…</button>
         <button onClick={onExport} disabled={!current}>Export…</button>
         <span className="spacer" />
-        <Preferences workWeek={workWeek} onChange={setWorkWeekState} />
+        <Preferences workWeek={workWeek} onChange={setWorkWeekState} holidays={holidays} onHolidays={setHolidaysState} view={view} onView={setView} />
         <ThemeToggle />
 
         <div className="zoom-control">
@@ -219,6 +221,7 @@ export default function App() {
             zoomValue={zoomValue}
             onPinch={onPinch}
             workWeek={workWeek}
+            holidaysKey={holidaysKey(holidays)}
             onError={report}
             onReady={setChartApi}
             onHistory={setHistory}

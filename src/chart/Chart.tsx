@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectStore } from "../data";
 import { durationDays, parseDate, parseEntry, parseLength } from "../entry/parseEntry";
-import { nextWorkday, prevWorkday, workdaysBetween, workdaysThrough } from "../model/calendar";
+import { holidayOn, isWorkday, nextWorkday, prevWorkday, workdaysBetween, workdaysThrough } from "../model/calendar";
 import { confirmDialog } from "../confirm";
 import {
   addDays,
@@ -38,6 +38,7 @@ import {
   indent,
   moveBefore,
   moveStep,
+  deleteMany,
   indentMany,
   outdentMany,
   copyTasks,
@@ -80,6 +81,8 @@ interface Props {
   zoomValue: number;
   /** Working days (index = getDay()); changing it re-settles every task's dates. */
   workWeek: readonly boolean[];
+  /** Changes whenever the holidays change (their dates); like workWeek, re-settles every task. */
+  holidaysKey?: string;
   /** Pinch (trackpad) or Ctrl+wheel on the timeline: zoom by this factor (>1 = in). */
   onPinch?: (factor: number) => void;
   onError: (e: unknown) => void;
@@ -128,6 +131,52 @@ function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"
 }
 const dragPreview = (p: Project, b: Parameters<typeof applyDrag>[1]) => edit(p, (d) => void applyDrag(d, b)).project;
 
+/** "12/05": the date a bar drag settles on (and an edge press) flashes. */
+const mmdd = (d: Date) => `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * ⌘↓ / ⌘↑ target: the last (first) row of the current row's nest, i.e. the
+ * run of rows at its level or deeper, between its parent and the parent's next
+ * sibling. At the top level that's the very bottom (top) of the list. Already
+ * there? Then the end (start) of the next nest at the same level; if there is
+ * none, of the nest one level up.
+ */
+function nestTarget(rows: { level: number }[], i: number, dir: 1 | -1): number {
+  const n = rows.length;
+  const edge = (k: number, level: number) => {
+    let j = k;
+    while (j + dir >= 0 && j + dir < n && rows[j + dir].level >= level) j += dir;
+    return j;
+  };
+  const L = rows[i].level;
+  const e = edge(i, L);
+  if (e !== i) return e;
+  for (let k = i + dir; k >= 0 && k < n; k += dir) if (rows[k].level === L) return edge(k, L);
+  return L > 0 ? edge(i, L - 1) : i;
+}
+
+/**
+ * Holidays the edge of `span` butts up against, looking outward (`dir` +1 past
+ * the end, -1 before the start) across days off, so a holiday just beyond a
+ * weekend still counts. Each as its full run of days with the same name, plus
+ * any weekend straight after it.
+ */
+function edgeHolidays(span: { start: Date; end: Date }, dir: 1 | -1): { name: string; start: Date; end: Date }[] {
+  const out: { name: string; start: Date; end: Date }[] = [];
+  let d = dir > 0 ? span.end : addDays(span.start, -1);
+  for (let n = 0; n < 31 && !isWorkday(d); n++, d = addDays(d, dir)) {
+    const name = holidayOn(d);
+    if (!name || out.some((h) => d >= h.start && d <= h.end)) continue;
+    let a = d, b = d;
+    while (holidayOn(addDays(a, -1)) === name) a = addDays(a, -1);
+    while (holidayOn(addDays(b, 1)) === name) b = addDays(b, 1);
+    // A weekend straight after the holiday belongs to the same break.
+    while (!isWorkday(addDays(b, 1)) && !holidayOn(addDays(b, 1))) b = addDays(b, 1);
+    out.push({ name, start: a, end: b });
+  }
+  return out;
+}
+
 /** Copied tasks (⌘C). Module-level, so a copy can be pasted into another project too. */
 let clipboard: Clip | null = null;
 
@@ -166,7 +215,7 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinch, onError, onReady, onHistory }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holidaysKey = "", onPinch, onError, onReady, onHistory }: Props) {
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -195,7 +244,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
 
   // A different working week changes every end date: re-check the dependency
   // rules (dependents follow, as far as their planned dates allow). Not an undo step.
-  const weekKey = workWeek.join();
+  const weekKey = `${workWeek.join()}|${holidaysKey}`; // the working calendar
   const lastWeek = useRef(weekKey);
   useEffect(() => {
     if (lastWeek.current === weekKey || !project) return;
@@ -330,14 +379,14 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   const rowIndex = useMemo(() => new Map(rows.map((r, i) => [r.task.id, i])), [rows]);
   const range = useMemo(
     () => timeRange(project ? Object.keys(project.tasks).map((id) => spanOf(project, id)) : [], zoomLevel),
-    [project, zoomLevel, workWeek], // eslint-disable-line react-hooks/exhaustive-deps
+    [project, zoomLevel, weekKey], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const ppd = pxPerDay(zoomLevel, zoomValue); // width of a working day; days off are narrower
-  const axis = useMemo(() => makeAxis(range.start, range.days, ppd), [range, ppd, workWeek]); // eslint-disable-line react-hooks/exhaustive-deps
+  const axis = useMemo(() => makeAxis(range.start, range.days, ppd), [range, ppd, weekKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const axisRef = useRef(axis);
   axisRef.current = axis;
   const xOf = useCallback((d: Date) => axis.x(d), [axis]);
-  const scale = useMemo(() => scaleRows(range, zoomLevel, ppd), [range, zoomLevel, ppd, workWeek]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scale = useMemo(() => scaleRows(range, zoomLevel, ppd), [range, zoomLevel, ppd, weekKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const headerH = scale.length === 3 ? HEADER_H3 : HEADER_H;
   const timelineW = Math.ceil(axis.width);
   const bodyH = rows.length * ROW_H;
@@ -362,7 +411,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
       const i = rowIndex.get(id);
       if (i === undefined) return null;
       const s = shownSpan(p, id);
-      const top = i * ROW_H + (ROW_H - BAR_H) / 2;
+      // Centred in the row's visible space: the row's last pixel is its dividing line.
+      const top = i * ROW_H + (ROW_H - 1 - BAR_H) / 2;
       if (isMilestone(preview && preview.tasks[id] ? preview : p, id)) {
         // A diamond near the end of its day: its right corner just inside the line that
         // ends the day (the middle of the day when the day is too narrow for that).
@@ -601,7 +651,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
 
   // Keyboard, when not typing:
   //   ↑ / ↓        move the selection to the row above / below
-  //   ⌘↑ / ⌘↓      move the selected task itself among its siblings (Ctrl on PC)
+  //   ⌘↑ / ⌘↓      jump to the start / end of the current nest; again: the next nest (Ctrl on PC)
+  //   ⌘⇧↑ / ⌘⇧↓    the same, selecting everything on the way
+  //   ⌥⌘↑ / ⌥⌘↓    move the selected task itself among its siblings
   //   Tab / ⇧Tab   change the selected task's level
   //   Enter        edit the selected task's name
   //   Escape       clear the selection
@@ -638,9 +690,19 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
         }
         return;
       }
-      if (!["Tab", "ArrowUp", "ArrowDown", "Enter", "Escape"].includes(ev.key)) return;
+      if (!["Tab", "ArrowUp", "ArrowDown", "Enter", "Escape", "Delete", "Backspace"].includes(ev.key)) return;
       if (mod && ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
       if (typing) return;
+      if (ev.key === "Delete" || ev.key === "Backspace") {
+        // Delete / Backspace: remove the selected tasks (with their subtasks) in one undo step.
+        const ids = [...extra, ...(selected ? [selected] : [])];
+        if (!ids.length || ev.altKey || ev.shiftKey) return;
+        ev.preventDefault();
+        const n = act((d) => deleteMany(d, ids)) ?? 0;
+        setSelected(null);
+        if (n) toast(`Deleted ${n} task${n === 1 ? "" : "s"} · ${isMac ? "⌘Z" : "Ctrl+Z"} to undo`);
+        return;
+      }
       if (ev.key === "Escape") {
         // Popups (calendar, column picker) handle their own Escape first.
         if (!selected || ev.defaultPrevented || document.querySelector(".dp, .gd-colmenu, .project-menu")) return;
@@ -665,11 +727,22 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
         // Several selected: they all move a level together (and stay selected).
         const many = extra.size ? [...extra, selected] : null;
         run((d) => (many ? (ev.shiftKey ? outdentMany(d, many) : indentMany(d, many)) : ev.shiftKey ? outdent(d, selected) : indent(d, selected)));
-      } else if (mod) {
-        if (!selected || ev.altKey || ev.shiftKey) return;
+      } else if (mod && ev.altKey) {
+        if (!selected || ev.shiftKey) return;
         ev.preventDefault();
         run((d) => moveStep(d, selected, up ? -1 : 1));
         reveal(selected);
+      } else if (mod) {
+        const p = proj.current();
+        if (!p || !selected) return;
+        const rows = visibleRows(p);
+        const i = rows.findIndex((r) => r.task.id === selected);
+        if (i < 0) return;
+        ev.preventDefault();
+        const next = rows[nestTarget(rows, i, up ? -1 : 1)].task.id;
+        if (ev.shiftKey) selectRange(next); // from the anchor to the nest's end, growing each press
+        else selectOnly(next);
+        reveal(next);
       } else {
         const p = proj.current();
         if (!p) return;
@@ -805,6 +878,18 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
     ev.stopPropagation();
     selectOnly(id);
     setBarDragBoth({ id, mode, x0: ev.clientX, delta: 0, active: false });
+    if (mode !== "move") {
+      // Pressing an edge: flash the date it stands for right away, and fade the ↔
+      // cursor to half strength while held so the date shows through it.
+      const p = proj.current();
+      if (p?.tasks[id]) {
+        const s = spanOf(p, id);
+        const date = mode === "resize-l" ? s.start : addDays(s.end, -1);
+        setFlash({ id, side: mode === "resize-l" ? "start" : "end", text: mmdd(date), key: ++flashKey.current });
+      }
+      document.body.classList.add("gd-edge-held");
+      window.addEventListener("pointerup", () => document.body.classList.remove("gd-edge-held"), { once: true });
+    }
   };
   const barDragging = !!barDrag;
   // While dragging, once the bar rests on a new date for 0.25s, flash that date
@@ -816,7 +901,6 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   useEffect(() => () => window.clearTimeout(settleTimer.current), []);
   useEffect(() => {
     if (!barDragging) return;
-    const mmdd = (d: Date) => `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
     const scheduleFlash = (b: BarDrag) => {
       window.clearTimeout(settleTimer.current);
       settleTimer.current = window.setTimeout(() => {
@@ -1041,7 +1125,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
   const lanes = dropLanes(links, (id) => barBox(project, id), (id) => isMilestone(project, id)); // link id → x where it drops
 
   return (
-    <div className="gd-root" style={{ ["--row-h" as any]: `${ROW_H}px` }}>
+    <div className={`gd-root${barDrag ? " dragging-bar" : ""}`} style={{ ["--row-h" as any]: `${ROW_H}px`, ["--header-h" as any]: `${headerH}px` }}>
     <div className="gd-chart" ref={scrollRef}>
       <div
         className="gd-canvas"
@@ -1103,7 +1187,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                       key={c.start.getTime()}
                       className={`gd-scale-cell${c.weekend ? " weekend" : ""}${isToday ? " today" : ""}${monday ? " mon" : ""}${weekDates ? " wk" : ""}`}
                       style={{ left: xOf(c.start), width: xOf(addDays(c.start, c.days)) - xOf(c.start) }}
-                      title={isToday ? "Today" : undefined}
+                      title={isToday ? "Today" : c.days === 1 ? holidayOn(c.start) : undefined}
                     >
                       {weekDates ? (
                         <>
@@ -1192,7 +1276,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                   <div className="gd-menu" role="toolbar" aria-label="Task actions">
                     {([
                       ["delete", "Delete task"],
-                      ["owner", "Set owner"],
+                      ["owner", t.owner ? "Change owner" : "Set owner"],
                       ["outdent", "Outdent (Shift+Tab)"],
                       ["indent", "Indent (Tab)"],
                       ["milestone", isSummary ? "A task with subtasks can't be a milestone" : t.duration === 0 ? "Make it a task" : "Make it a milestone"],
@@ -1277,6 +1361,20 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
             <div key={r.task.id} className={`gd-row-bg${isSel(r.task.id) ? " selected" : ""}`} style={{ top: i * ROW_H, height: ROW_H }} />
           ))}
           <div className="gd-today" style={{ left: xOf(today), width: xOf(addDays(today, 1)) - xOf(today), height: bodyH }} title="Today" />
+          {/* Dragging a bar's edge up against a holiday: a dotted box over the holiday in that row, named. */}
+          {barDrag && barDrag.mode !== "move" && rowIndex.has(barDrag.id) &&
+            edgeHolidays(shownSpan(project, barDrag.id), barDrag.mode === "resize-r" ? 1 : -1).map((h) => {
+              const left = xOf(h.start);
+              return (
+                <div
+                  key={h.start.getTime()}
+                  className="gd-hol-lane"
+                  style={{ left, width: xOf(addDays(h.end, 1)) - left, top: rowIndex.get(barDrag.id)! * ROW_H + 3, height: ROW_H - 7 }}
+                >
+                  <span>{h.name}</span>
+                </div>
+              );
+            })}
 
           {rows.map(({ task: t, isSummary }) => {
             const b = barBox(project, t.id);
@@ -1286,7 +1384,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
               <div
                 key={t.id}
                 data-bar-id={t.id}
-                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}`}
+                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}${barDrag?.id === t.id && barDrag.mode === "resize-l" && edgeHolidays(shownSpan(project, t.id), -1).length ? " name-yields" : ""}`}
                 style={{ left: b.left, top: b.top, width: b.width, height: BAR_H, ...cssColor(t.id) }}
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
@@ -1297,12 +1395,27 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                   return (
                     <>
                       <span className={`gd-progress${pct >= 100 ? " full" : ""}`} style={{ width: `${pct}%` }} />
+                      {(() => {
+                        // Days off inside the bar: faded, over both the tint and the done part.
+                        const s = shownSpan(project, t.id);
+                        const out = [];
+                        for (let d = s.start; d < s.end; d = addDays(d, 1)) {
+                          if (isWorkday(d)) continue;
+                          const x = xOf(d);
+                          out.push(<span key={d.getTime()} className="gd-offday" style={{ left: x - b.left, width: xOf(addDays(d, 1)) - x }} />);
+                        }
+                        return out;
+                      })()}
                       <span
                         className={`gd-progress-handle${progDrag?.id === t.id ? " dragging" : ""}`}
                         style={{ left: `${pct}%` }}
                         title="Drag to set progress"
                         onPointerDown={(ev) => onProgressDown(ev, t.id)}
-                      />
+                      >
+                        <svg viewBox="0 0 12 9" aria-hidden="true">
+                          <path d="M6 1 11 8H1z" />
+                        </svg>
+                      </span>
                       {progDrag?.id === t.id && (
                         <span className="gd-progress-tip" style={{ left: `${pct}%` }}>
                           {Math.round(pct)}%
@@ -1337,11 +1450,16 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, onPinc
                     </span>
                   );
                 })()}
-                {flash?.id === t.id && (
-                  <span key={flash.key} className={`gd-flash ${flash.side}`} onAnimationEnd={() => setFlash(null)}>
+                {flash?.id === t.id && (() => {
+                  // Over the full-colour done part: white; over the pale unfinished part: dark.
+                  const done = (progDrag?.id === t.id ? progDrag.value : t.progress) * b.width;
+                  const onDone = !isSummary && !ms && (flash.side === "start" ? done >= 44 : done >= b.width - 10);
+                  return (
+                  <span key={flash.key} className={`gd-flash ${flash.side}${onDone ? " on-done" : " on-tint"}`} onAnimationEnd={() => setFlash(null)}>
                     {flash.text}
                   </span>
-                )}
+                  );
+                })()}
                 {!isSummary && !ms && (
                   <>
                     <span className="gd-resize l" onPointerDown={(ev) => onBarPointerDown(ev, t.id, "resize-l")} />
@@ -1489,7 +1607,7 @@ type Box = { left: number; right: number; top: number; bottom: number; mid: numb
  * elbows into the relevant end.
  */
 /** Space between the vertical lanes of arrows dropping onto the same bar. */
-const LANE_GAP = 10; // wider than an arrowhead, so heads never overlap
+const LANE_GAP = 9; // an arrowhead is ~7.7px wide (HEAD_A + stroke): ~1.3px between neighbours
 
 /**
  * Where each vertical-dropping link (finish-to-start, or anything into a
@@ -1533,7 +1651,7 @@ function dropLanes(
 }
 
 /** Arrowhead size: half-width, length, and the line width (as .gd-link-head in chart.css). */
-const HEAD_A = 3.5, HEAD_B = 5, HEAD_W = 2;
+const HEAD_A = 3, HEAD_B = 5, HEAD_W = 2;
 /**
  * How far a mitred (sharp) chevron's outer point sticks out past its vertex.
  * The vertex is pulled back by this much, so the point just touches the bar.

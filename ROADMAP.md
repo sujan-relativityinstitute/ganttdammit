@@ -23,8 +23,9 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Header: weekday initials, days off narrower (45%), today chip and today column; Week view shows initials when zoomed in
 - [x] Done checkbox beside each name on the timeline: tick = 100%, untick restores; groups tick every task inside and restore each
 - [x] Quicker, on-theme hover notes (0.4s)
+- [x] Preferences with categories (Schedule, Holidays, View); named holiday ranges count as days off; gridlines on/off; bars fade slightly over days off
 - [x] Several arrows into one bar get separate lanes, never crossing; open (line) arrowheads
-- [x] Multi-select (Shift-click, ⌘-click, Shift+↑/↓); Tab / Shift+Tab on all of them; ⌘C / ⌘V copy and paste with internal links kept
+- [x] Multi-select (Shift-click, ⌘-click, Shift+↑/↓); Tab / Shift+Tab on all of them; ⌘C / ⌘V copy and paste with internal links kept; Delete / Backspace removes them (one undo step)
 
 ## Now
 - (next batch to pick from below)
@@ -42,12 +43,18 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [ ] Command palette (⌘K)
 - [ ] Fit project to screen
 - [ ] Group rows show total duration
-- [ ] Bulk shift a multi-selection (e.g. slide a phase two weeks); delete several at once
-- [ ] Holidays (specific days off) in Preferences
+- [ ] Bulk shift a multi-selection (e.g. slide a phase two weeks)
 - [ ] Owner initials chip after each bar
 - [ ] Owner workload heatmap: one row per owner and one cell per day, coloured by load, to spot overbooking
 
 ## Output (the presentation half)
+- [ ] **Executive roadmap view** (like Microsoft Project's Roadmap): a one-click, presentation-ready summary of the current project for upper management
+  - Pick what goes on it: flag tasks, groups and milestones as "on roadmap" (e.g. a ⭐ toggle in the row menu, or a column); everything else stays hidden
+  - Rows = the chosen groups (phases / workstreams), with owner; bars = flagged items, labelled inside the bar, colour = status or phase
+  - **Key dates** strip across the top for flagged milestones (pins with labels), plus per-row milestone pins
+  - Status markers on items (done ✓, at risk !, in progress –), derived from progress and dates
+  - Stays linked to the plan: dates and progress update live; no separate copy to maintain
+  - Clean timeline (weeks / months), today line, zoom; exports with the other outputs (PNG / PDF / slide)
 - [ ] Export PNG / SVG / PDF, presentation-proportioned, light and dark
 - [ ] Print / fit to pages
 - [ ] Self-contained interactive HTML export

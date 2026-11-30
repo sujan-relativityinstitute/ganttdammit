@@ -5,6 +5,7 @@ import { setWorkWeek } from "./calendar";
 beforeEach(() => setWorkWeek([true, true, true, true, true, true, true]));
 import {
   addLink,
+  deleteMany,
   copyTasks,
   pasteTasks,
   deleteLink,
@@ -24,6 +25,7 @@ import {
 } from "./ops";
 import { edit, emptyProject, isDone, spanOf, visibleRows, FF, SS, type Project } from "./project";
 import { enforce } from "./schedule";
+import { History } from "./history";
 import { parseEntry } from "../entry/parseEntry";
 
 const D = (m: number, d: number) => new Date(2026, m - 1, d);
@@ -487,5 +489,28 @@ describe("indent / outdent several", () => {
     });
     const p = edit(project, (d) => indentMany(d, [ids.P, ids.k])).project;
     expect(outline(p)).toEqual(["X", "  P", "    k"]);
+  });
+});
+
+describe("delete several", () => {
+  it("removes the tasks, their subtasks and links; one undo-able edit restores everything exactly", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 3);
+      task(d, ids, "P", D(12, 1), 1);
+      task(d, ids, "p1", D(12, 1), 2, "P");
+      task(d, ids, "B", D(12, 1), 2);
+      task(d, ids, "C", D(12, 1), 2);
+      addLink(d, ids.A, ids.B); // pushes B after A
+      addLink(d, ids.p1, ids.C);
+    });
+    const r = edit(project, (d) => deleteMany(d, [ids.A, ids.P]));
+    expect(outline(r.project)).toEqual(["B", "C"]);
+    expect(Object.keys(r.project.links)).toHaveLength(0);
+    expect(r.project.tasks[ids.B].start).toEqual(D(12, 1)); // freed: back to where it was put
+    // undo = put back the "before" rows the edit touched (as History does)
+    const h = new History();
+    h.record(project, r.project, r.diff);
+    const back = h.undo(r.project)!.project;
+    expect(back).toEqual(project);
   });
 });

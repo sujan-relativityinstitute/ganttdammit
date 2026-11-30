@@ -1,6 +1,7 @@
 /**
  * Working-day calendar. Task durations and dependency lags count working days;
- * start dates land on working days. Default: Monday–Friday.
+ * start dates land on working days. Default: Monday–Friday, minus any named
+ * holidays (date ranges set in Preferences).
  *
  * Dates are local midnights. Spans are half-open: a task covers
  * [start, end), so `end` is the day after its last working day.
@@ -19,23 +20,50 @@ export function setWorkWeek(w: WorkWeek) {
   // At least one working day, or nothing could ever be scheduled.
   week = w.length === 7 && w.some(Boolean) ? [...w] : DEFAULT_WORK_WEEK;
 }
+
+// Holidays could, in theory, cover every remaining working day; stepping
+// functions below give up after this many days rather than loop forever.
+const MAX_STEPS = 100_000;
 export const getWorkWeek = (): WorkWeek => week;
 
 const day = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const dayKey = (d: Date) => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
 
-export const isWorkday = (d: Date) => week[d.getDay()];
+/** A named holiday: every day from `start` to `end`, inclusive, is a day off. */
+export interface Holiday {
+  id: string;
+  name: string;
+  start: Date;
+  end: Date;
+}
+let holidays = new Map<number, string>(); // day → holiday name
+
+export function setHolidays(list: readonly Holiday[]) {
+  const m = new Map<number, string>();
+  for (const h of list) {
+    let a = day(h.start, 0), b = day(h.end, 0);
+    if (b < a) [a, b] = [b, a];
+    for (let x = a, n = 0; x <= b && n < 3660; x = day(x, 1), n++) m.set(dayKey(x), h.name || "Holiday");
+  }
+  holidays = m;
+}
+/** The holiday on `d`, if any (its name). */
+export const holidayOn = (d: Date): string | undefined => holidays.get(dayKey(d));
+
+/** A working day: on in the working week, and not a holiday. */
+export const isWorkday = (d: Date) => week[d.getDay()] && !holidays.has(dayKey(d));
 
 /** `d` if it's a working day, else the next one. */
 export function nextWorkday(d: Date): Date {
   let x = day(d, 0);
-  while (!isWorkday(x)) x = day(x, 1);
+  for (let n = 0; !isWorkday(x) && n < MAX_STEPS; n++) x = day(x, 1);
   return x;
 }
 
 /** `d` if it's a working day, else the previous one. */
 export function prevWorkday(d: Date): Date {
   let x = day(d, 0);
-  while (!isWorkday(x)) x = day(x, -1);
+  for (let n = 0; !isWorkday(x) && n < MAX_STEPS; n++) x = day(x, -1);
   return x;
 }
 
@@ -47,7 +75,7 @@ export function addWorkdays(d: Date, n: number): Date {
   let x = day(d, 0);
   const step = n < 0 ? -1 : 1;
   let left = Math.abs(n);
-  while (left > 0) {
+  for (let guard = 0; left > 0 && guard < MAX_STEPS; guard++) {
     x = day(x, step);
     if (isWorkday(x)) left--;
   }

@@ -36,10 +36,13 @@
   --bracket: #a3acb6;
   --bracket-selected: #6e7781;
   --task-label: #8c959f;
+  --owner-fg: #4b5259; /* owner names in the tasklist: dark grey */
   --link: #8a96a3;
   --grid: #eef1f4;
   --weekend: #f8f9fb;
-  --today: #e5534b;
+  --today: #ee6232; /* sunset orange, like the logo: today's chip and column */
+  --sunset-a: #ff8a3d; /* the logo's gradient: chosen Day/Week/Month, the zoom slider's filled part */
+  --sunset-b: #e8384f;
   --sel: #eaf1ff;
   --sel-strong: #c2d7ff; /* left end of the selected row's fade */
   /* The font ships with the app (see main.tsx); the rest only cover a failed load. */
@@ -84,10 +87,13 @@
     --bracket: #5d6772;
     --bracket-selected: #8b949e;
     --task-label: #7d8590;
+    --owner-fg: #c3cad1;
     --link: #6e7681;
     --grid: #1e242c;
     --weekend: #131920;
-    --today: #f85149;
+    --today: #f2733f;
+    --sunset-a: #ff8a3d;
+    --sunset-b: #e8384f;
     --sel: #182a45;
     --sel-strong: #21406e;
   }
@@ -125,10 +131,13 @@
   --bracket: #5d6772;
   --bracket-selected: #8b949e;
   --task-label: #7d8590;
+  --owner-fg: #c3cad1;
   --link: #6e7681;
   --grid: #1e242c;
   --weekend: #131920;
-  --today: #f85149;
+  --today: #f2733f;
+  --sunset-a: #ff8a3d;
+  --sunset-b: #e8384f;
   --sel: #182a45;
   --sel-strong: #21406e;
 }
@@ -217,10 +226,11 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .zoom-slider::-webkit-slider-runnable-track {
   height: 4px; border-radius: 2px;
-  background: linear-gradient(to right, var(--control) var(--pct, 50%), var(--border) var(--pct, 50%));
+  /* the filled part in the logo's sunset; the rest, and the handle, unchanged */
+  background: linear-gradient(to right, var(--sunset-a), var(--sunset-b)) 0 0 / var(--pct, 50%) 100% no-repeat, var(--border);
 }
 .zoom-slider::-moz-range-track { height: 4px; border-radius: 2px; background: var(--border); }
-.zoom-slider::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--control); }
+.zoom-slider::-moz-range-progress { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--sunset-a), var(--sunset-b)); }
 .zoom-slider::-webkit-slider-thumb {
   -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%;
   background: var(--bg); border: 2px solid var(--control); box-shadow: 0 1px 2px var(--shadow);
@@ -233,7 +243,7 @@ html, body, #root { height: 100%; margin: 0; }
 .zoom button { border-radius: 0; margin-left: -1px; }
 .zoom button:first-child { border-radius: 6px 0 0 6px; }
 .zoom button:last-child { border-radius: 0 6px 6px 0; }
-.zoom button.active { background: var(--control); border-color: var(--control); color: var(--control-fg); }
+.zoom button.active { background: linear-gradient(135deg, var(--sunset-a), var(--sunset-b)); border-color: transparent; color: #fff; }
 
 .error {
   display: flex; gap: 12px; align-items: center;
@@ -261,14 +271,24 @@ html, body, #root { height: 100%; margin: 0; }
 .theme-toggle.dark .moon { transform: rotate(90deg) scale(0.4); opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .theme-toggle svg { transition: none; } }
 
-/* Preferences: ⚙ button + panel */
+/* Preferences: ⚙ button + panel (categories left, switching on hover; settings right) */
 .prefs { position: relative; display: inline-flex; }
 .prefs-panel {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 270px; padding: 12px;
-  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 10px;
-  box-shadow: 0 8px 28px var(--shadow); font-size: 12px;
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 500px; min-height: 180px;
+  display: flex; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 28px var(--shadow); font-size: 12px; overflow: hidden;
 }
-.prefs-title { font-weight: 600; font-size: 13px; margin-bottom: 10px; }
+.prefs-cats {
+  flex: none; width: 130px; padding: 10px 6px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--toolbar-bg); border-right: 1px solid var(--border);
+}
+.prefs-title { font-weight: 600; font-size: 13px; padding: 2px 8px 8px; }
+.toolbar .prefs-cat {
+  text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted);
+}
+.toolbar .prefs-cat:hover { color: var(--fg); }
+.toolbar .prefs-cat.on { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 2px var(--shadow); }
+.prefs-body { flex: 1; padding: 14px; }
 .prefs-label { color: var(--muted); margin-bottom: 6px; }
 .prefs-days { display: flex; gap: 4px; }
 .toolbar .prefs-days button {
@@ -276,6 +296,37 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .toolbar .prefs-days button.on { background: var(--control); border-color: var(--control); color: var(--control-fg); }
 .prefs-note { margin: 10px 0 0; color: var(--muted); line-height: 1.45; }
+/* holidays: name, first day – last day, remove */
+.prefs-hols { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; max-height: 220px; overflow-y: auto; }
+.prefs-hol-row { display: flex; align-items: center; gap: 4px; }
+.toolbar .prefs-hol-row input { font-size: 11px; padding: 3px 5px; }
+.toolbar .prefs-hol-name { flex: 1; min-width: 0; }
+.toolbar .prefs-hol-row input[type="date"] { width: 104px; flex: none; }
+.prefs-hol-to { color: var(--muted); }
+.toolbar .prefs-hol-del { padding: 0 6px; border: 0; background: transparent; color: var(--muted); font-size: 15px; line-height: 1; }
+.toolbar .prefs-hol-del:hover { color: var(--danger); }
+.toolbar .prefs-hol-add { padding: 4px 8px; font-size: 12px; color: var(--fg); }
+.prefs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+.prefs-row-title { display: block; font-weight: 600; }
+.prefs-row-note { display: block; color: var(--muted); margin-top: 2px; }
+/* on/off switch */
+.toolbar .prefs-switch {
+  flex: none; position: relative; width: 34px; height: 20px; padding: 0; border: 0; border-radius: 10px;
+  background: var(--border); transition: background 0.15s;
+}
+.toolbar .prefs-switch span {
+  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px var(--shadow); transition: transform 0.15s;
+}
+.toolbar .prefs-switch.on { background: linear-gradient(135deg, var(--sunset-a), var(--sunset-b)); }
+.toolbar .prefs-switch.on span { transform: translateX(14px); }
+/* gridlines off (Preferences → View): no day or row lines on the timeline, and no
+   day-off shading down the chart (it counts as part of the grid) */
+.app.no-grid .gd-gridline { border-left-color: transparent; background: transparent; }
+.app.no-grid .gd-row-bg { border-bottom-color: transparent; }
+/* lighter bars on days off turned off (Preferences → View) */
+.app.no-fade .gd-offday { display: none; }
+.prefs-rows { display: flex; flex-direction: column; gap: 14px; }
 
 /* app tooltips (Tooltips.tsx): quicker and on-theme instead of the browser's own */
 .gd-tooltip {

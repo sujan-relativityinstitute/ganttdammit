@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { addWorkdays, DEFAULT_WORK_WEEK, nextWorkday, setWorkWeek, workdaysBetween, workEnd } from "./calendar";
+import { addWorkdays, DEFAULT_WORK_WEEK, holidayOn, nextWorkday, setHolidays, setWorkWeek, workdaysBetween, workEnd } from "./calendar";
 import { addLink, applyEntry, createTask, moveDates, resize, setMilestone } from "./ops";
 import { edit, emptyProject, endOf, spanOf, type Project } from "./project";
 import { parseEntry } from "../entry/parseEntry";
@@ -116,5 +116,26 @@ describe("milestones (Mon–Fri)", () => {
     const p = edit(project, (d) => applyEntry(d, ids.B, parseEntry("Launch [12/9, 0]"))).project;
     expect(p.tasks[ids.B].duration).toBe(0);
     expect(fmt(p.tasks[ids.B].start)).toBe("Wed 12/9");
+  });
+});
+
+describe("holidays", () => {
+  it("days in a holiday range are days off: durations skip them, starts move past them", () => {
+    setHolidays([{ id: "h", name: "Chinese NY", start: D(12, 3), end: D(12, 4) }]); // Thu–Fri
+    // Tue 1, Wed 2, (Thu–Fri holiday, weekend), Mon 7, Tue 8, Wed 9
+    expect(fmt(new Date(workEnd(D(12, 1), 5).getTime() - 86_400_000))).toBe("Wed 12/9");
+    expect(workdaysBetween(D(12, 1), D(12, 8))).toBe(3); // Tue, Wed, Mon
+    expect(fmt(nextWorkday(D(12, 3)))).toBe("Mon 12/7");
+    expect(holidayOn(D(12, 4))).toBe("Chinese NY");
+    expect(holidayOn(D(12, 2))).toBeUndefined();
+    setHolidays([]);
+  });
+  it("a range typed backwards still works; several ranges add up", () => {
+    setHolidays([
+      { id: "a", name: "A", start: D(12, 4), end: D(12, 3) },
+      { id: "b", name: "B", start: D(12, 8), end: D(12, 8) },
+    ]);
+    expect(workdaysBetween(D(12, 1), D(12, 10))).toBe(4); // Tue 1, Wed 2, Mon 7, Wed 9
+    setHolidays([]);
   });
 });

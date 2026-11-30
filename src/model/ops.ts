@@ -88,6 +88,36 @@ export function deleteTask(d: Draft, id: Id) {
   return relax(d, t.parentId && d.tasks[t.parentId] ? [...freed, t.parentId] : freed);
 }
 
+/**
+ * Delete several tasks at once (each with its subtasks) and every link touching
+ * them. Tasks they were holding back go back toward where they were. One edit,
+ * so a single undo restores everything exactly. Returns how many tasks went.
+ */
+export function deleteMany(d: Draft, ids: Iterable<Id>): number {
+  const doomed = new Set<Id>();
+  for (const id of ids) {
+    if (!d.tasks[id]) continue;
+    doomed.add(id);
+    for (const c of descendantsOf(d.project, id)) doomed.add(c);
+  }
+  if (!doomed.size) return 0;
+  const parents = new Set<Id | null>();
+  for (const id of doomed) {
+    const p = d.task(id).parentId;
+    if (!p || !doomed.has(p)) parents.add(p);
+  }
+  const freed: Id[] = [];
+  for (const l of Object.values(d.links)) {
+    if (!doomed.has(l.source) && !doomed.has(l.target)) continue;
+    d.removeLink(l.id);
+    if (!doomed.has(l.target)) freed.push(l.target);
+  }
+  for (const id of doomed) d.removeTask(id);
+  for (const p of parents) d.setOrder(siblings(d, p));
+  relax(d, [...freed, ...[...parents].filter((p): p is Id => !!p && !!d.tasks[p])]);
+  return doomed.size;
+}
+
 /** Drop links between a task and its own parent/child: they mean nothing. Returns their targets. */
 function dropAncestorLinks(d: Draft, id: Id): Id[] {
   const freed: Id[] = [];

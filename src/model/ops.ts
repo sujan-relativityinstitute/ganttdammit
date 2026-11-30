@@ -77,7 +77,7 @@ export function createBelow(d: Draft, id: Id, start?: Date): Id {
 }
 
 /**
- * The ⋯ menu's +: a new task right below `id`, chained into the plan. It starts
+ * The ⋮ menu's +: a new task right below `id`, chained into the plan. It starts
  * where `id` ends, `id` gates it, and it gates the next task in the nest. If `id`
  * already gated that next task, the new task takes its place in the chain
  * (A → B becomes A → new → B); `replaced` is that old link, so cancelling the

@@ -8,7 +8,7 @@ import { ProjectPicker } from "./ProjectPicker";
 import { Icon } from "./chart/icons";
 import { ThemeToggle } from "./ThemeToggle";
 import { Tooltips } from "./Tooltips";
-import { Preferences, holidaysKey, loadHolidays, loadInsertKey, loadNewTaskDays, loadUndoLevels, loadProgressStep, loadView, loadWorkWeek } from "./Preferences";
+import { Preferences, holidaysKey, loadHolidays, loadInsertKey, loadNewTaskDays, loadUndoLevels, loadDateFormat, loadProgressStep, loadView, loadWorkWeek } from "./Preferences";
 import "./App.css";
 import logo from "../logo.svg";
 
@@ -68,6 +68,7 @@ export default function App() {
   const [insertKey, setInsertKey] = useState(loadInsertKey);
   const [newTaskDays, setNewTaskDays] = useState(loadNewTaskDays);
   const [undoLevels, setUndoLevels] = useState(loadUndoLevels);
+  const [dateFormat, setDateFormat] = useState(loadDateFormat);
   const [view, setView] = useState(loadView); // View switches: gridlines, lighter bars on days off
   const [holidays, setHolidaysState] = useState(loadHolidays); // also applies them to the scheduling maths
   const [error, setError] = useState<string | null>(null);
@@ -183,7 +184,7 @@ export default function App() {
         <button onClick={onImport}>Import…</button>
         <button onClick={onExport} disabled={!current}>Export…</button>
         <span className="spacer" />
-        <Preferences workWeek={workWeek} onChange={setWorkWeekState} holidays={holidays} onHolidays={setHolidaysState} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} />
+        <Preferences workWeek={workWeek} onChange={setWorkWeekState} holidays={holidays} onHolidays={setHolidaysState} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} dateFormat={dateFormat} onDateFormat={setDateFormat} />
         <ThemeToggle />
 
         <div className="zoom-control">
@@ -230,6 +231,7 @@ export default function App() {
             insertKey={insertKey}
             newTaskDays={newTaskDays}
             undoLevels={undoLevels}
+            dateFormat={dateFormat}
             onError={report}
             onReady={setChartApi}
             onHistory={setHistory}

@@ -35,7 +35,7 @@
   --c-slate: #3d4752;
   --bracket: #a3acb6;
   --bracket-selected: #6e7781;
-  --task-label: #8c959f;
+  --task-label: #737d88;
   --owner-fg: #4b5259; /* owner names in the tasklist: dark grey */
   --link: #8a96a3;
   --grid: #eef1f4;
@@ -86,7 +86,7 @@
     --c-slate: #aeb8c2;
     --bracket: #5d6772;
     --bracket-selected: #8b949e;
-    --task-label: #7d8590;
+    --task-label: #949ca6;
     --owner-fg: #c3cad1;
     --link: #6e7681;
     --grid: #1e242c;
@@ -130,7 +130,7 @@
   --c-slate: #aeb8c2;
   --bracket: #5d6772;
   --bracket-selected: #8b949e;
-  --task-label: #7d8590;
+  --task-label: #949ca6;
   --owner-fg: #c3cad1;
   --link: #6e7681;
   --grid: #1e242c;
@@ -289,11 +289,11 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .toolbar .prefs-cat:hover { color: var(--fg); }
 .toolbar .prefs-cat.on { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 2px var(--shadow); }
-.prefs-body { flex: 1; padding: 14px; }
-.prefs-label { color: var(--muted); margin-bottom: 6px; }
+.prefs-body { flex: 1; min-width: 0; padding: 14px; }
+.prefs-label { color: var(--fg); font-weight: 600; margin-bottom: 6px; } /* section headings, like the row titles */
 .prefs-days { display: flex; gap: 4px; }
 .toolbar .prefs-days button {
-  flex: 1; padding: 5px 0; font-size: 11px; border-radius: 6px; color: var(--muted);
+  flex: 1; min-width: 0; padding: 5px 0; font-size: 11px; border-radius: 6px; color: var(--muted);
 }
 .toolbar .prefs-days button.on { background: var(--control); border-color: var(--control); color: var(--control-fg); }
 .prefs-note { margin: 10px 0 0; color: var(--muted); line-height: 1.45; }
@@ -308,6 +308,8 @@ html, body, #root { height: 100%; margin: 0; }
 .toolbar .prefs-hol-del:hover { color: var(--danger); }
 .toolbar .prefs-hol-add { padding: 4px 8px; font-size: 12px; color: var(--fg); }
 .toolbar .prefs-select { flex: none; padding: 3px 6px; font-size: 12px; cursor: pointer; }
+.prefs-label-gap { margin-top: 16px; }
+.prefs-note.prefs-note-top { margin: 0 0 8px; }
 .toolbar .prefs-num { width: 4.5em; text-align: right; cursor: text; }
 .prefs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
 .prefs-row-title { display: block; font-weight: 600; }

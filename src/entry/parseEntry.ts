@@ -1,3 +1,4 @@
+import { dayFirst } from "./dateFormat";
 /**
  * Quick-entry parser for the tasklist's inline editor.
  *
@@ -90,9 +91,11 @@ export function parseDate(raw: string, today: Date = new Date()): Date | null {
   if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)))
     return makeDate(+m[1], +m[2] - 1, +m[3], t0);
 
-  // 11/20, 11/20/26, 11-20-2026, 11.20.26  (month first)
+  // 11/20, 11/20/26, 11-20-2026, 11.20.26  (month first; day first in a day-first date format)
   if ((m = s.match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/)))
-    return makeDate(m[3] ? +m[3] : null, +m[1] - 1, +m[2], t0);
+    return dayFirst()
+      ? makeDate(m[3] ? +m[3] : null, +m[2] - 1, +m[1], t0)
+      : makeDate(m[3] ? +m[3] : null, +m[1] - 1, +m[2], t0);
 
   // 20 nov, 20nov, 20 november 2026, 20-nov-26
   if ((m = s.match(/^(\d{1,2})[ -]?([a-z]+)\.?(?:[ ,-]+(\d{2}|\d{4}))?$/))) {

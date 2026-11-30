@@ -41,6 +41,8 @@ export function Tooltips() {
         el.removeAttribute("title");
       }
       current.current = el;
+      // Mid-drag (drawing a link, moving a bar…): no notes.
+      if (e.buttons) return;
       timer.current = window.setTimeout(() => {
         const text = el.getAttribute("data-tip");
         if (!text || !el.isConnected) return;

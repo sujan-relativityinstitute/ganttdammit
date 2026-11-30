@@ -1,3 +1,4 @@
+import { DATE_FORMATS, DATE_FORMAT_IDS, type DateFormatId } from "./entry/dateFormat";
 import { useEffect, useRef, useState } from "react";
 import { DEFAULT_WORK_WEEK, setHolidays, setWorkWeek, type WorkWeek } from "./model/calendar";
 
@@ -43,8 +44,8 @@ export function loadView(): Record<ViewOption, boolean> {
   return { gridlines: on("gridlines"), fadeDaysOff: on("fadeDaysOff") };
 }
 const VIEW_ROWS: { id: ViewOption; title: string; note: string }[] = [
-  { id: "gridlines", title: "Gridlines", note: "Day and row lines, and day-off shading, on the timeline" },
-  { id: "fadeDaysOff", title: "Lighter bars on days off", note: "Where a bar crosses a weekend or holiday, draw that part lighter" },
+  { id: "gridlines", title: "Gridlines", note: "Day and row lines, day-off shading" },
+  { id: "fadeDaysOff", title: "Lighter bars on days off", note: "Over weekends and holidays" },
 ];
 
 /** A holiday as stored and edited: dates as "YYYY-MM-DD". */
@@ -129,10 +130,21 @@ export function loadUndoLevels(): number {
   }
 }
 
-type Category = "schedule" | "holidays" | "editing" | "view";
+const DATEFMT_KEY = "gd.dateFormat";
+/** Date format: 11/29/2026 (US) by default. */
+export function loadDateFormat(): DateFormatId {
+  try {
+    const v = localStorage.getItem(DATEFMT_KEY) as DateFormatId | null;
+    return v && DATE_FORMATS[v] ? v : "mdy";
+  } catch {
+    return "mdy";
+  }
+}
+
+type Category = "general" | "schedule" | "editing" | "view";
 const CATEGORIES: { id: Category; label: string }[] = [
+  { id: "general", label: "General" },
   { id: "schedule", label: "Schedule" },
-  { id: "holidays", label: "Holidays" },
   { id: "editing", label: "Editing" },
   { id: "view", label: "View" },
 ];
@@ -159,10 +171,12 @@ export function Preferences(props: {
   onNewTaskDays: (n: number) => void;
   undoLevels: number;
   onUndoLevels: (n: number) => void;
+  dateFormat: DateFormatId;
+  onDateFormat: (f: DateFormatId) => void;
 }) {
-  const { workWeek, onChange, holidays, onHolidays, view, onView, progressStep, onProgressStep, insertKey, onInsertKey, newTaskDays, onNewTaskDays, undoLevels, onUndoLevels } = props;
+  const { workWeek, onChange, holidays, onHolidays, view, onView, progressStep, onProgressStep, insertKey, onInsertKey, newTaskDays, onNewTaskDays, undoLevels, onUndoLevels, dateFormat, onDateFormat } = props;
   const [open, setOpen] = useState(false);
-  const [cat, setCat] = useState<Category>("schedule");
+  const [cat, setCat] = useState<Category>("general");
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -260,6 +274,65 @@ export function Preferences(props: {
             ))}
           </nav>
           <div className="prefs-body">
+            {cat === "general" && (
+              <section aria-label="General" className="prefs-rows">
+                <label className="prefs-row">
+                  <span>
+                    <span className="prefs-row-title">Date format</span>
+                    <span className="prefs-row-note">Typed dates follow this order too</span>
+                  </span>
+                  <select
+                    className="prefs-select"
+                    aria-label="Date format"
+                    value={dateFormat}
+                    onChange={(e) => {
+                      const f = e.target.value as DateFormatId;
+                      try {
+                        localStorage.setItem(DATEFMT_KEY, f);
+                      } catch {
+                        /* a per-viewer preference */
+                      }
+                      onDateFormat(f);
+                    }}
+                  >
+                    {DATE_FORMAT_IDS.map((f) => (
+                      <option key={f} value={f}>
+                        {DATE_FORMATS[f].full(new Date())}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="prefs-row">
+                  <span>
+                    <span className="prefs-row-title">Undo levels</span>
+                    <span className="prefs-row-note">Steps ⌘Z can go back</span>
+                  </span>
+                  <input
+                    className="prefs-select prefs-num"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={999}
+                    step={1}
+                    aria-label="Undo levels"
+                    defaultValue={undoLevels}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      if (!Number.isInteger(n) || n < 1 || n > 999) return;
+                      try {
+                        localStorage.setItem(UNDO_KEY, String(n));
+                      } catch {
+                        /* a per-viewer preference */
+                      }
+                      onUndoLevels(n);
+                    }}
+                    onBlur={(e) => {
+                      e.target.value = String(undoLevels);
+                    }}
+                  />
+                </label>
+              </section>
+            )}
             {cat === "schedule" && (
               <section aria-label="Schedule">
                 <div className="prefs-label">Working days</div>
@@ -277,16 +350,9 @@ export function Preferences(props: {
                     </button>
                   ))}
                 </div>
-                <p className="prefs-note">
-                  Durations and dependency lags count working days ({count} a week). With Mon–Fri, 5 days
-                  started on a Tuesday ends the next Monday. Tasks start on working days; days off are
-                  narrower, shaded, and show no date.
-                </p>
-              </section>
-            )}
-            {cat === "holidays" && (
-              <section aria-label="Holidays">
-                <div className="prefs-label">Holidays: days off, not counted in durations</div>
+                <p className="prefs-note">Durations and lags count working days only ({count} a week).</p>
+                <div className="prefs-label prefs-label-gap">Holidays</div>
+                <p className="prefs-note prefs-note-top">Days off, not counted in durations.</p>
                 {holidays.length > 0 && (
                   <div className="prefs-hols">
                     {holidays.map((h) => (
@@ -318,7 +384,7 @@ export function Preferences(props: {
                 <label className="prefs-row">
                   <span>
                     <span className="prefs-row-title">New task length</span>
-                    <span className="prefs-row-note">Working days, for a task added without a length</span>
+                    <span className="prefs-row-note">In working days</span>
                   </span>
                   <input
                     className="prefs-select prefs-num"
@@ -347,7 +413,7 @@ export function Preferences(props: {
                 <label className="prefs-row">
                   <span>
                     <span className="prefs-row-title">Progress steps</span>
-                    <span className="prefs-row-note">How far the progress triangle moves per step</span>
+                    <span className="prefs-row-note">Per drag step of the triangle</span>
                   </span>
                   <select
                     className="prefs-select"
@@ -372,12 +438,12 @@ export function Preferences(props: {
                 </label>
                 <label className="prefs-row">
                   <span>
-                    <span className="prefs-row-title">Insert task key</span>
-                    <span className="prefs-row-note">Adds a task after the selected one (or at the end). Insert always does.</span>
+                    <span className="prefs-row-title">Insert task hotkey</span>
+                    <span className="prefs-row-note">Adds a task after the selection (Insert too)</span>
                   </span>
                   <select
                     className="prefs-select"
-                    aria-label="Insert task key"
+                    aria-label="Insert task hotkey"
                     value={insertKey}
                     onChange={(e) => {
                       try {
@@ -395,35 +461,6 @@ export function Preferences(props: {
                     ))}
                     <option value="">Off</option>
                   </select>
-                </label>
-                <label className="prefs-row">
-                  <span>
-                    <span className="prefs-row-title">Undo levels</span>
-                    <span className="prefs-row-note">How many steps ⌘Z can go back</span>
-                  </span>
-                  <input
-                    className="prefs-select prefs-num"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={999}
-                    step={1}
-                    aria-label="Undo levels"
-                    defaultValue={undoLevels}
-                    onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (!Number.isInteger(n) || n < 1 || n > 999) return;
-                      try {
-                        localStorage.setItem(UNDO_KEY, String(n));
-                      } catch {
-                        /* a per-viewer preference */
-                      }
-                      onUndoLevels(n);
-                    }}
-                    onBlur={(e) => {
-                      e.target.value = String(undoLevels);
-                    }}
-                  />
                 </label>
               </section>
             )}

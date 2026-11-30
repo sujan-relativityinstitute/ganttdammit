@@ -11,7 +11,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Dependencies (FS/SS/FF/SF + lag), enforced: dependents are pushed later; severing a link snaps a task back to its latest remaining gate, or leaves it in place with none
 - [x] Drag bars to move, edges to resize, end strips to link; the date flashes as it settles
 - [x] Undo / redo, 30 steps by default (settable)
-- [x] Row ⋯ menu: delete, owner, outdent, indent, milestone, add below
+- [x] Row ⋮ menu: delete, owner, outdent, indent, milestone, add below
 - [x] Optional columns (Start, Duration, End, Owner): resizable, editable in place, calendar picker for dates
 - [x] Day / Week / Month scales, zoom slider, trackpad pinch, remembered zoom
 - [x] Light and dark themes; bundled Roboto font; logo (Sunset rounded square) and wordmark
@@ -31,7 +31,10 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] I / Insert hotkey: insert a chained task after the selection (letter settable)
 - [x] Remove a dependency by clicking its arrowhead (red ✕ on hover)
 - [x] Link drawing: dashed ⌐ preview, target bar outlined, bar hover controls hidden
-- [x] Preferences → Editing: new task length, progress steps, insert key, undo levels
+- [x] Preferences: General (date format, undo levels), Schedule (working days, holidays), Editing (new task length, progress steps, insert hotkey), View
+- [x] Date format setting (11/29/2026 by default; day-first and month-name options); typed dates follow its order
+- [x] Hover colour swatches slide out of a row's dot (no popup)
+- [x] Gated tasks: dragging the start edge left does nothing
 
 ## Now
 - (next batch to pick from below)

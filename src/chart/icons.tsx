@@ -21,10 +21,11 @@ export type IconName = keyof typeof PATHS | "dots";
 export function Icon({ name }: { name: IconName }) {
   if (name === "dots")
     return (
-      <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
-        <circle cx="3" cy="8" r="1.5" />
-        <circle cx="8" cy="8" r="1.5" />
-        <circle cx="13" cy="8" r="1.5" />
+      <svg viewBox="5 0 6 16" width="6" height="16" fill="currentColor" aria-hidden="true">
+        {/* kebab: three dots stacked */}
+        <circle cx="8" cy="3.2" r="1.4" />
+        <circle cx="8" cy="8" r="1.4" />
+        <circle cx="8" cy="12.8" r="1.4" />
       </svg>
     );
   return (

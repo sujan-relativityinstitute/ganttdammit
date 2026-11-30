@@ -50,17 +50,19 @@
 .gd-colresize:hover::after, body.gd-col-resizing .gd-colresize::after { background: var(--accent); }
 body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; user-select: none; }
 /* Date cells: a calendar button on the right (on hover, and while editing). */
-.gd-cell { position: relative; }
+.gd-cell { position: relative; font-variant-numeric: tabular-nums; } /* dates line up */
 .gd-cal-btn {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 20px; height: 20px; margin-left: auto; padding: 0; border: 0; border-radius: 4px;
-  background: transparent; color: var(--muted); cursor: pointer; visibility: hidden;
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px;
+  background: var(--bg); color: var(--muted); cursor: pointer; visibility: hidden;
+  /* over the cell's right end, so the column only needs to fit the date */
+  position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
 }
 .gd-cal-btn svg { width: 14px; height: 14px; }
 .gd-cal-btn:hover { background: var(--toolbar-bg); color: var(--accent); }
 .gd-cell:hover .gd-cal-btn, .gd-datefield .gd-cal-btn { visibility: visible; }
 .gd-datefield { display: flex; align-items: center; flex: 1; min-width: 0; gap: 2px; }
-.gd-datefield .gd-entry { margin: 0 0 0 -4px; }
+.gd-datefield .gd-entry { margin: 0 0 0 -4px; padding-right: 22px; }
 /* calendar popup */
 .dp {
   position: fixed; z-index: 50; width: 232px; padding: 8px;
@@ -177,7 +179,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 }
 .gd-text { min-width: 0; margin-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gd-owner {
-  /* right-aligned, just left of the row's ⋯ menu */
+  /* right-aligned, just left of the row's ⋮ menu */
   flex: none; margin-left: auto; margin-right: 2px; padding: 1px 6px;
   font-size: 11px; color: var(--owner-fg); /* dark grey */
   /* the same shade as this row's bar over a day off (its tint, faded toward the background) */
@@ -196,8 +198,8 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-entry.invalid { border-color: var(--danger); background: var(--error-bg); }
 .gd-drop-line { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); pointer-events: none; }
 
-/* row ⋯ menu: the toolbar is wider than its cell and positioned against the row */
-.gd-actions { position: relative; flex: none; width: 36px; height: 100%; display: flex; align-items: center; justify-content: center; }
+/* row ⋮ menu: the toolbar is wider than its cell and positioned against the row */
+.gd-actions { position: relative; flex: none; width: 20px; height: 100%; display: flex; align-items: center; justify-content: center; }
 .gd-dots { display: inline-flex; padding: 4px; border-radius: 4px; color: color-mix(in srgb, var(--muted) 50%, var(--bg)); cursor: pointer; } /* light grey: quiet until hovered */
 .gd-menu {
   position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
@@ -339,21 +341,34 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 }
 .gd-dot.ms { width: 8px; height: 8px; border-radius: 1.5px; transform: rotate(45deg); margin: 0 8px 0 1px; }
 .gd-dot:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--bar)) 30%, transparent); }
-.gd-colorpick {
-  position: fixed; z-index: 50; padding: 8px; width: 156px;
-  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 10px;
-  box-shadow: 0 8px 28px var(--shadow); font-size: 12px;
+.gd-dotwrap { position: relative; flex: none; display: inline-flex; align-items: center; }
+/* The colour strip: slides out of the dot over the name, after a short hover (or at once on click). */
+.gd-swatch-strip {
+  position: absolute; left: -5px; top: 50%; z-index: 6;
+  display: flex; align-items: center; gap: 5px; padding: 3px 6px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+  transform: translateY(-50%);
+  visibility: hidden; opacity: 0; clip-path: inset(0 100% 0 0 round 999px);
+  transition: opacity 0.1s, clip-path 0.16s ease-out, visibility 0s 0.16s;
 }
-.gd-swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-.gd-swatch { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
-.gd-swatch:hover { transform: scale(1.12); }
-.gd-swatch.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--fg); }
-.gd-swatch-auto {
-  display: block; width: 100%; margin-top: 8px; padding: 5px 6px; border: 0; border-radius: 6px;
-  background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer;
+.gd-dotwrap:hover .gd-swatch-strip {
+  visibility: visible; opacity: 1; clip-path: inset(0 0 0 0 round 999px);
+  transition: opacity 0.1s 0.3s, clip-path 0.18s ease-out 0.3s, visibility 0s 0.3s;
 }
-.gd-swatch-auto:hover { background: var(--toolbar-bg); color: var(--fg); }
-.gd-swatch-auto.on { color: var(--accent); font-weight: 600; }
+.gd-dotwrap.open .gd-swatch-strip { visibility: visible; opacity: 1; clip-path: inset(0 0 0 0 round 999px); transition: none; } /* a click opens it at once */
+.gd-dotwrap.shut .gd-swatch-strip { visibility: hidden; opacity: 0; transition: none; }
+.gd-sw {
+  flex: none; width: 12px; height: 12px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--sw); cursor: pointer;
+}
+.gd-sw:hover { transform: scale(1.25); }
+.gd-sw.on { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px var(--sw, var(--muted)); }
+/* Auto: an outlined circle with a slash */
+.gd-sw.auto {
+  background: linear-gradient(135deg, transparent 45%, var(--muted) 45%, var(--muted) 55%, transparent 55%);
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+.gd-sw.auto.on { box-shadow: inset 0 0 0 1.5px var(--muted), 0 0 0 1.5px var(--bg), 0 0 0 3px var(--muted); }
 .gd-menu button.on { color: var(--accent); }
 .gd-menu button:disabled { opacity: 0.35; cursor: default; }
 .gd-resize { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }

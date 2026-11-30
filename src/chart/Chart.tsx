@@ -1,3 +1,4 @@
+import { DATE_FORMATS, formatDate, formatShort, setDateFormat, type DateFormatId } from "../entry/dateFormat";
 import { setUndoLevels } from "../model/history";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectStore } from "../data";
@@ -65,8 +66,7 @@ import { useProject } from "./useProject";
 import { makeAxis, pxPerDay, scaleRows, timeRange, type ZoomLevel } from "./scale";
 import { Icon } from "./icons";
 import { DatePicker } from "./DatePicker";
-import { ColorPicker } from "./ColorPicker";
-import { COLOR_NAMES, colorVar, taskColors } from "./colors";
+import { COLOR_NAMES, PALETTE, colorVar, taskColors } from "./colors";
 import "./chart.css";
 
 export type { ZoomLevel } from "./scale";
@@ -94,6 +94,8 @@ interface Props {
   newTaskDays?: number;
   /** How many steps Undo can go back (Preferences → Editing). */
   undoLevels?: number;
+  /** How dates show (Preferences → Editing); also whether typed 3/12 is day-first. */
+  dateFormat?: DateFormatId;
   /** Changes whenever the holidays change (their dates); like workWeek, re-settles every task. */
   holidaysKey?: string;
   /** Pinch (trackpad) or Ctrl+wheel on the timeline: zoom by this factor (>1 = in). */
@@ -108,7 +110,7 @@ const ROW_H = 30;
 const BAR_H = 22;
 const HEADER_H = 50; // two header rows
 const HEADER_H3 = 62; // three (with weekday initials)
-const NAME_W = 300; // default name column (with its ⋯ menu); optional columns add to the tasklist's width
+const NAME_W = 300; // default name column (with its ⋮ menu); optional columns add to the tasklist's width
 const MIN_COL_W = 48;
 /** Half a milestone diamond's width, corner to corner (a 15px square turned 45°: see .gd-diamond). */
 const MS_HALF = (15 * Math.SQRT2) / 2;
@@ -138,14 +140,18 @@ function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"
     const to = addDays(last, b.delta);
     return resize(d, b.id, s.start, workdaysThrough(s.start, to < s.start ? s.start : to));
   }
-  const from = nextWorkday(addDays(s.start, b.delta));
+  let from = nextWorkday(addDays(s.start, b.delta));
+  // A gate holds the start: pulling the left edge past it does nothing (the
+  // end never moves; lengthen from the right edge instead).
+  const gate = earliestStart(d.project, b.id);
+  if (gate && from < gate) from = gate > s.start ? s.start : gate;
   const start = from > last ? prevWorkday(last) : from;
   return resize(d, b.id, start, workdaysThrough(start, last));
 }
 const dragPreview = (p: Project, b: Parameters<typeof applyDrag>[1]) => edit(p, (d) => void applyDrag(d, b)).project;
 
-/** "12/05": the date a bar drag settles on (and an edge press) flashes. */
-const mmdd = (d: Date) => `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+/** Day and month (e.g. 12/05) that a bar drag settles on (and an edge press) flashes. */
+const mmdd = (d: Date) => formatShort(d);
 
 /**
  * ⌘↓ / ⌘↑ target: the last (first) row of the current row's nest, i.e. the
@@ -196,9 +202,9 @@ let clipboard: Clip | null = null;
 /** Optional tasklist columns, after the name. None are shown by default. */
 export type ColumnId = "start" | "duration" | "end" | "progress" | "owner";
 const COLUMNS: { id: ColumnId; label: string; width: number }[] = [
-  { id: "start", label: "Start", width: 76 },
+  { id: "start", label: "Start", width: 82 },
   { id: "duration", label: "Duration", width: 64 },
-  { id: "end", label: "End", width: 76 },
+  { id: "end", label: "End", width: 82 },
   { id: "progress", label: "Progress", width: 72 },
   { id: "owner", label: "Owner", width: 96 },
 ];
@@ -211,11 +217,9 @@ function loadColumns(): ColumnId[] {
     return [];
   }
 }
-const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** "Dec 1" this year, "Dec 1, 2027" otherwise. */
-const shortDate = (d: Date) =>
-  `${MONTH_ABBR[d.getMonth()]} ${d.getDate()}${d.getFullYear() === new Date().getFullYear() ? "" : `, ${d.getFullYear()}`}`;
-const fullDate = (d: Date) => `${MONTH_ABBR[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+// Dates show in the format chosen in Preferences (11/29/2026 by default).
+const fullDate = formatDate;
+const shortDate = formatDate;
 
 type EditMode = "name" | ColumnId;
 type Editing = {
@@ -224,7 +228,7 @@ type Editing = {
   fresh: boolean;
   chainPrev: Id | null;
   caret: "start" | "all" | number;
-  /** Added by the ⋯ menu's + (chained in): Enter keeps inserting; Escape puts `restore` back. */
+  /** Added by the ⋮ menu's + (chained in): Enter keeps inserting; Escape puts `restore` back. */
   insert?: boolean;
   /** Drawn on the timeline: a stand-alone task; Enter just saves (no next row, no links). */
   single?: boolean;
@@ -239,9 +243,10 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holidaysKey = "", progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, onPinch, onError, onReady, onHistory }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holidaysKey = "", progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, dateFormat = "mdy", onPinch, onError, onReady, onHistory }: Props) {
   setNewTaskDays(newTaskDays); // module settings read by createTask and History
   setUndoLevels(undoLevels);
+  setDateFormat(dateFormat);
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -325,11 +330,37 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   const [columns, setColumns] = useState<ColumnId[]>(loadColumns);
   const addAtEndRef = useRef<() => void>(() => {});
   // Colour picker (from a row's dot) and progress-handle drag.
-  const [colorPick, setColorPick] = useState<{ id: Id; anchor: DOMRect } | null>(null);
+  // The colour strip that slides out of a row's dot: opened by a click (hover opens it too, via CSS);
+  // `stripShut` keeps it closed after a pick until the pointer leaves.
+  const [stripOpen, setStripOpen] = useState<Id | null>(null);
+  const [stripShut, setStripShut] = useState<Id | null>(null);
+  const pickColor = (id: Id, key: string | null) => {
+    setStripOpen(null);
+    setStripShut(id);
+    act((d) => setColor(d, id, key));
+  };
   const [progDrag, setProgDrag] = useState<{ id: Id; value: number } | null>(null);
   const [columnMenu, setColumnMenu] = useState(false);
   const shownColumns = COLUMNS.filter((c) => columns.includes(c.id));
   const [widths, setWidths] = useState<ColWidths>(loadWidths);
+  // Date columns fit the chosen date format: refit whenever the format changes.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("gd.dateColsFit") === dateFormat) return;
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.font = `400 12px ${getComputedStyle(document.body).fontFamily}`;
+      const samples = [new Date(2026, 11, 28), new Date(2026, 8, 30), new Date(2026, 4, 31)];
+      const w = Math.ceil(Math.max(...samples.map((d) => ctx.measureText(DATE_FORMATS[dateFormat].full(d)).width))) + 18;
+      setWidths((ws) => {
+        const next = { ...ws, start: Math.max(MIN_COL_W, w), end: Math.max(MIN_COL_W, w) };
+        localStorage.setItem(WIDTHS_KEY, JSON.stringify(next));
+        return next;
+      });
+      localStorage.setItem("gd.dateColsFit", dateFormat);
+    } catch {
+      /* keep the widths */
+    }
+  }, [dateFormat]);
   const nameW = widths.name;
   const listW = nameW + shownColumns.reduce((n, c) => n + widths[c.id], 0);
   // Drag a column heading's right edge to resize it; the width is remembered in this browser.
@@ -1174,9 +1205,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   const HINT: Record<EditMode, string> = {
     name: "Add dates with [start, end] or [start, days], e.g. [11/20, 5]",
     owner: "Who owns this task? Enter saves; leave empty to clear.",
-    start: "Start date, e.g. 12/1 or Dec 1. Moves the task.",
+    start: `Start date, e.g. ${formatDate(new Date(2026, 11, 1))} or Dec 1. Moves the task.`,
     duration: "Length: 5 or 5d (days), 2w (weeks), 3m (months)",
-    end: "Last day, e.g. 12/5 or Dec 5",
+    end: `Last day, e.g. ${formatDate(new Date(2026, 11, 5))} or Dec 5`,
     progress: "Percent done, 0–100",
   };
   const pickDate = (date: Date) => {
@@ -1378,15 +1409,42 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                     entryField()
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        className={`gd-dot${!isSummary && t.duration === 0 ? " ms" : ""}`}
-                        title={`${t.color ? COLOR_NAMES[t.color] : "Auto"} colour: click to change`}
-                        aria-label="Task colour"
+                      <span
+                        className={`gd-dotwrap${stripOpen === t.id ? " open" : ""}${stripShut === t.id ? " shut" : ""}`}
                         onPointerDown={(ev) => ev.stopPropagation()}
                         onDoubleClick={(ev) => ev.stopPropagation()}
-                        onClick={(ev) => setColorPick({ id: t.id, anchor: ev.currentTarget.getBoundingClientRect() })}
-                      />
+                        onMouseLeave={() => {
+                          if (stripShut === t.id) setStripShut(null);
+                          if (stripOpen === t.id) setStripOpen(null);
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className={`gd-dot${!isSummary && t.duration === 0 ? " ms" : ""}`}
+                          aria-label={`Task colour: ${t.color ? COLOR_NAMES[t.color] : "Auto"}`}
+                          onClick={() => setStripOpen(t.id)}
+                        />
+                        {/* Hover the dot: the colours slide out over the name; one click picks. */}
+                        <span className="gd-swatch-strip" role="group" aria-label="Task colour">
+                          <button
+                            type="button"
+                            className={`gd-sw auto${t.color ? "" : " on"}`}
+                            aria-label={isSummary ? "Auto colour" : "Auto (follow its group)"}
+                            data-tip="Auto"
+                            onClick={() => pickColor(t.id, null)}
+                          />
+                          {PALETTE.map((k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              className={`gd-sw${t.color === k ? " on" : ""}`}
+                              style={{ ["--sw" as any]: colorVar(k) }}
+                              aria-label={COLOR_NAMES[k]}
+                              onClick={() => pickColor(t.id, k)}
+                            />
+                          ))}
+                        </span>
+                      </span>
                       <span className="gd-text">{t.text}</span>
                       {t.owner && !columns.includes("owner") && <span className="gd-owner" title="Owner">{t.owner}</span>}
                     </>
@@ -1652,12 +1710,16 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
             })}
             {linkDrag && (
               // An inverted L (across, then down/up to the cursor), dashed until it's dropped.
+              // From a start connector toward later dates it's an L instead (down first).
               <path
                 className="gd-link-temp"
                 d={
                   Math.abs(linkDrag.y - linkDrag.y0) < 2 || Math.abs(linkDrag.x - linkDrag.x0) < 2
                     ? `M${linkDrag.x0} ${linkDrag.y0}L${linkDrag.x} ${linkDrag.y}`
-                    : rounded([[linkDrag.x0, linkDrag.y0], [linkDrag.x, linkDrag.y0], [linkDrag.x, linkDrag.y]])
+                    : linkDrag.side === "start" && linkDrag.x > linkDrag.x0
+                      ? // From a start connector toward later dates, across would run under its own bar: go down/up first.
+                        rounded([[linkDrag.x0, linkDrag.y0], [linkDrag.x0, linkDrag.y], [linkDrag.x, linkDrag.y]])
+                      : rounded([[linkDrag.x0, linkDrag.y0], [linkDrag.x, linkDrag.y0], [linkDrag.x, linkDrag.y]])
                 }
               />
             )}
@@ -1680,18 +1742,6 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
           setPicker(null);
           setFocusTick((n) => n + 1);
         }}
-      />
-    )}
-    {colorPick && project.tasks[colorPick.id] && (
-      <ColorPicker
-        own={project.tasks[colorPick.id].color}
-        anchor={colorPick.anchor}
-        onPick={(key) => {
-          const id = colorPick.id;
-          setColorPick(null);
-          act((d) => setColor(d, id, key));
-        }}
-        onClose={() => setColorPick(null)}
       />
     )}
     <div className="gd-toasts" aria-live="polite">

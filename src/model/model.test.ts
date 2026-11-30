@@ -523,7 +523,7 @@ describe("delete several", () => {
   });
 });
 
-describe("insert into the chain (⋯ +)", () => {
+describe("insert into the chain (⋮ +)", () => {
   const chain3 = () =>
     build((d, ids) => {
       task(d, ids, "A", D(12, 1), 2);

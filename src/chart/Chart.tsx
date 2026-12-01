@@ -435,6 +435,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   // ---- layout ----------------------------------------------------------------
   const rows = useMemo(() => (project ? visibleRows(project) : []), [project]);
   const colors = useMemo(() => (project ? taskColors(project) : new Map<Id, string>()), [project]);
+  /** The row dot's progress ring: the task's percent done (live while its handle is dragged), or its group's rollup. */
+  const dotPct = (id: Id, summary: boolean) =>
+    project ? Math.round((summary ? rollupProgress(project, id, progDrag) : progDrag?.id === id ? progDrag.value : project.tasks[id].progress) * 100) : 0;
   const cssColor = (id: Id) => ({ ["--c" as string]: colorVar(colors.get(id) ?? "blue") }) as React.CSSProperties;
   const rowIndex = useMemo(() => new Map(rows.map((r, i) => [r.task.id, i])), [rows]);
   const range = useMemo(
@@ -1420,7 +1423,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                       >
                         <button
                           type="button"
-                          className={`gd-dot${!isSummary && t.duration === 0 ? " ms" : ""}`}
+                          className={`gd-dot${!isSummary && t.duration === 0 ? " ms" : ""}${dotPct(t.id, isSummary) >= 100 ? " done" : ""}`}
+                          style={{ ["--p" as any]: `${dotPct(t.id, isSummary)}%` }}
                           aria-label={`Task colour: ${t.color ? COLOR_NAMES[t.color] : "Auto"}`}
                           onClick={() => setStripOpen(t.id)}
                         />
@@ -1483,7 +1487,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                     c.id === "start" ? shortDate(span.start)
                     : c.id === "end" ? shortDate(addDays(span.end, -1))
                     : c.id === "duration" ? (!isSummary && t.duration === 0 ? "◆" : `${workdaysBetween(span.start, span.end)}d`)
-                    : c.id === "progress" ? `${Math.round(rollupProgress(project, t.id) * 100)}%`
+                    : c.id === "progress" ? `${Math.round(rollupProgress(project, t.id, progDrag) * 100)}%`
                     : (t.owner ?? "");
                   return (
                     <div
@@ -1582,7 +1586,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
               >
-                {isSummary && <Bracket width={b.width} done={rollupProgress(project, t.id)} id={t.id} />}
+                {isSummary && <Bracket width={b.width} done={rollupProgress(project, t.id, progDrag)} id={t.id} />}
                 {!isSummary && !ms && (() => {
                   const pct = (progDrag?.id === t.id ? progDrag.value : t.progress) * 100;
                   return (
@@ -1765,8 +1769,8 @@ function Bracket({ width, done = 0, id = "" }: { width: number; done?: number; i
   const flare = 4; // how far in from the tip the outer side meets the bar
   const INNER_ANGLE = 50; // inner side's slope, degrees from horizontal
   const leg = Math.min((h - t) / Math.tan((INNER_ANGLE * Math.PI) / 180), w / 2 - 1); // where it meets the bar (~8.4px)
-  const R = 4.5; // outer corner: how far down the leg it starts...
-  const Rx = 6; // ...and how far along the bar it ends (wider = shallower)
+  const R = 3.5; // outer corner: how far down the leg it starts...
+  const Rx = 4.5; // ...and how far along the bar it ends (wider = shallower)
   const r = 3; // inner corner, measured along each edge
   const lo = Math.hypot(flare, h), ox = flare - (flare / lo) * R, oy = (h / lo) * R; // on the outer side, R from its corner
   const li = Math.hypot(leg, h - t), ix = (leg / li) * r, iy = ((h - t) / li) * r; // step along the inner side

@@ -286,7 +286,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
   position: absolute; right: 100%; top: 0; height: 22px; /* = BAR_H */
   display: flex; align-items: center; gap: 6px; padding-left: 4px;
   margin-right: 19px; /* clear of the start link circle */
-  font-size: 11px; font-weight: 500; color: var(--task-label); white-space: nowrap; cursor: default;
+  font-size: 11px; font-weight: 400; color: var(--task-label); white-space: nowrap; cursor: default;
 }
 .gd-label { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .gd-check {
@@ -305,6 +305,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
    full size so it can still be dragged and linked; the bracket's top sits at
    the box's middle, where links attach. */
 .gd-bar.summary { background: transparent; overflow: visible; }
+.gd-bar.summary .gd-bar-text { font-weight: 700; } /* group names stand out on the timeline */
 .gd-bracket {
   position: absolute; left: 0; top: 8px; overflow: visible; pointer-events: none; /* top bar centred on the box (BAR_H / 2) */
 }
@@ -335,11 +336,18 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-bar.milestone.selected .gd-diamond { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .gd-bar.milestone .gd-flash { left: calc(100% + 6px); right: auto; color: var(--fg); } /* beside the diamond */
 /* the row's colour: a dot (a small diamond for milestones); click to pick a colour */
+/* A progress ring: the bar's pale tint, with the outer half of the radius filling clockwise in
+   full colour from 12 o'clock as work gets done (--p); at 100% the whole dot is full colour. */
 .gd-dot {
-  flex: none; width: 9px; height: 9px; margin: 0 7px 0 0; padding: 0; border: 0; border-radius: 50%;
-  background: var(--c, var(--bar)); cursor: pointer;
+  --tint: color-mix(in srgb, var(--c, var(--bar)) 38%, var(--bg));
+  flex: none; width: 14px; height: 14px; margin: 0 6px 0 0; padding: 0; border: 0; border-radius: 50%;
+  background:
+    radial-gradient(circle closest-side, var(--tint) 50%, transparent calc(50% + 0.5px)),
+    conic-gradient(var(--c, var(--bar)) var(--p, 0%), var(--tint) 0);
+  cursor: pointer;
 }
-.gd-dot.ms { width: 8px; height: 8px; border-radius: 1.5px; transform: rotate(45deg); margin: 0 8px 0 1px; }
+.gd-dot.done { background: var(--c, var(--bar)); }
+.gd-dot.ms { width: 9px; height: 9px; border-radius: 1.5px; transform: rotate(45deg); margin: 0 8px 0 2px; background: var(--c, var(--bar)); }
 .gd-dot:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--bar)) 30%, transparent); }
 .gd-dotwrap { position: relative; flex: none; display: inline-flex; align-items: center; }
 /* The colour strip: slides out of the dot over the name, after a short hover (or at once on click). */

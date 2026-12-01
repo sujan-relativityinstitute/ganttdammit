@@ -146,7 +146,7 @@ export default function App() {
   });
 
   return (
-    <div className={`app${view.gridlines ? "" : " no-grid"}${view.fadeDaysOff ? "" : " no-fade"}`}>
+    <div className={`app${view.gridlines ? "" : " no-grid"}${view.fadeDaysOff ? "" : " no-fade"}${view.ownerPills ? "" : " no-owners"}`}>
       <Tooltips />
       <header className="toolbar">
         <Brand />

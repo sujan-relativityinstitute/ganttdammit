@@ -34,6 +34,8 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Preferences: General (date format, undo levels), Schedule (working days, holidays), Editing (new task length, progress steps, insert hotkey), View
 - [x] Date format setting (11/29/2026 by default; day-first and month-name options); typed dates follow its order
 - [x] Hover colour swatches slide out of a row's dot (no popup)
+- [x] Row dot doubles as a progress ring (outer half fills clockwise; solid when done)
+- [x] Owner pills setting (Preferences → View, on by default)
 - [x] Gated tasks: dragging the start edge left does nothing
 
 ## Now

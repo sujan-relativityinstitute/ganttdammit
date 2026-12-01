@@ -331,6 +331,7 @@ html, body, #root { height: 100%; margin: 0; }
 .app.no-grid .gd-row-bg { border-bottom-color: transparent; }
 /* lighter bars on days off turned off (Preferences → View) */
 .app.no-fade .gd-offday { display: none; }
+.app.no-owners .gd-owner { display: none; }
 .prefs-rows { display: flex; flex-direction: column; gap: 14px; }
 
 /* app tooltips (Tooltips.tsx): quicker and on-theme instead of the browser's own */

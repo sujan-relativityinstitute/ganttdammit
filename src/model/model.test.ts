@@ -580,3 +580,26 @@ describe("deleting from a chain bridges it", () => {
     expect(Object.values(p.links).map((l) => `${p.tasks[l.source].text}>${p.tasks[l.target].text}`)).toEqual(["A>B"]);
   });
 });
+
+describe("group progress", () => {
+  it("weights each task by its length, not by count", async () => {
+    const { rollupProgress } = await import("./project");
+    const { setProgress } = await import("./ops");
+    let p = emptyProject();
+    let g = "", a = "", b = "", m = "";
+    p = edit(p, (d) => {
+      g = createTask(d, { parentId: null, start: new Date(2026, 11, 1) });
+      a = createTask(d, { parentId: g, start: new Date(2026, 11, 1) });
+      b = createTask(d, { parentId: g, start: new Date(2026, 11, 1) });
+      m = createTask(d, { parentId: g, start: new Date(2026, 11, 1) });
+      d.updateTask(a, { duration: 2 });
+      d.updateTask(b, { duration: 8 });
+      d.updateTask(m, { duration: 0 }); // a milestone carries no weight
+      setProgress(d, a, 1);
+      setProgress(d, m, 1);
+    }).project;
+    expect(rollupProgress(p, g)).toBeCloseTo(0.2); // 2 of 10 days done, not 2 of 3 items
+    p = edit(p, (d) => setProgress(d, b, 0.5)).project;
+    expect(rollupProgress(p, g)).toBeCloseTo(0.6); // (2 + 4) / 10
+  });
+});

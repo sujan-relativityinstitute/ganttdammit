@@ -129,14 +129,19 @@ export function spanOf(p: Project, id: Id): { start: Date; end: Date } {
  * Progress shown for a task: its own for a plain task; for a summary, its
  * subtasks' progress weighted by their working-day length.
  */
-export function rollupProgress(p: Project, id: Id): number {
-  if (!hasChildren(p, id)) return p.tasks[id]?.progress ?? 0;
+/**
+ * A group's percent done: its plain tasks' done time over their total time (working days), so a
+ * long task counts for more than a short one; milestones carry no weight. `live` overrides one
+ * task's progress, e.g. while its handle is being dragged.
+ */
+export function rollupProgress(p: Project, id: Id, live?: { id: Id; value: number } | null): number {
+  if (!hasChildren(p, id)) return live?.id === id ? live.value : p.tasks[id]?.progress ?? 0;
   let done = 0, total = 0;
   for (const c of descendantsOf(p, id)) {
     if (hasChildren(p, c)) continue;
     const t = p.tasks[c];
     const w = t.duration; // milestones (0) carry no weight
-    done += w * t.progress;
+    done += w * (live?.id === c ? live.value : t.progress);
     total += w;
   }
   return total ? done / total : 0;

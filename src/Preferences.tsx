@@ -31,8 +31,8 @@ export function loadWorkWeek(): WorkWeek {
 }
 
 /** View switches, each on by default and remembered in this browser. */
-export type ViewOption = "gridlines" | "fadeDaysOff";
-const VIEW_KEYS: Record<ViewOption, string> = { gridlines: "gd.gridlines", fadeDaysOff: "gd.fadeDaysOff" };
+export type ViewOption = "gridlines" | "fadeDaysOff" | "ownerPills";
+const VIEW_KEYS: Record<ViewOption, string> = { gridlines: "gd.gridlines", fadeDaysOff: "gd.fadeDaysOff", ownerPills: "gd.ownerPills" };
 export function loadView(): Record<ViewOption, boolean> {
   const on = (k: ViewOption) => {
     try {
@@ -41,11 +41,12 @@ export function loadView(): Record<ViewOption, boolean> {
       return true;
     }
   };
-  return { gridlines: on("gridlines"), fadeDaysOff: on("fadeDaysOff") };
+  return { gridlines: on("gridlines"), fadeDaysOff: on("fadeDaysOff"), ownerPills: on("ownerPills") };
 }
 const VIEW_ROWS: { id: ViewOption; title: string; note: string }[] = [
   { id: "gridlines", title: "Gridlines", note: "Day and row lines, day-off shading" },
   { id: "fadeDaysOff", title: "Lighter bars on days off", note: "Over weekends and holidays" },
+  { id: "ownerPills", title: "Owner pills", note: "Owner beside each task name" },
 ];
 
 /** A holiday as stored and edited: dates as "YYYY-MM-DD". */

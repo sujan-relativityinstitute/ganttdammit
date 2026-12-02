@@ -3,7 +3,7 @@ import { setUndoLevels } from "../model/history";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectStore } from "../data";
 import { durationDays, parseDate, parseEntry, parseLength } from "../entry/parseEntry";
-import { holidayOn, isWorkday, nextWorkday, prevWorkday, workdaysBetween, workdaysThrough } from "../model/calendar";
+import { applyCalendar, calendarKey, holidayLabel, holidayOn, inRegion, isNarrowDay, isWorkday, nextWorkday, prevWorkday, regionName, workdaysBetween, workdaysThrough, type ProjectCalendar } from "../model/calendar";
 import { confirmDialog } from "../confirm";
 import {
   addDays,
@@ -18,6 +18,8 @@ import {
   isMilestone,
   rollupProgress,
   spanOf,
+  inTaskRegion,
+  regionOf,
   startOfDay,
   visibleRows,
   FF,
@@ -59,6 +61,7 @@ import {
   resize,
   setOpen,
   setOwner,
+  setRegion,
   type OpResult,
   setNewTaskDays,
 } from "../model/ops";
@@ -86,7 +89,8 @@ interface Props {
   zoomLevel: ZoomLevel;
   zoomValue: number;
   /** Working days (index = getDay()); changing it re-settles every task's dates. */
-  workWeek: readonly boolean[];
+  /** The project's working calendar (regions, working weeks, holidays); changes re-settle every task. */
+  calendar: ProjectCalendar;
   /** Progress handle step, in percent (Preferences → Editing): 5–25, default 10. */
   progressStep?: number;
   /** Hotkey that inserts a task after the selected one (Preferences → Editing); Insert always does. */
@@ -97,8 +101,6 @@ interface Props {
   undoLevels?: number;
   /** How dates show (Preferences → Editing); also whether typed 3/12 is day-first. */
   dateFormat?: DateFormatId;
-  /** Changes whenever the holidays change (their dates); like workWeek, re-settles every task. */
-  holidaysKey?: string;
   /** Pinch (trackpad) or Ctrl+wheel on the timeline: zoom by this factor (>1 = in). */
   onPinch?: (factor: number) => void;
   onError: (e: unknown) => void;
@@ -134,6 +136,9 @@ const DROP_INSET = 8; // where the first ┐ link lands on the successor: just c
  * working day; edge drags set the start / last day and recount the working days.
  */
 function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"; delta: number; slot?: number | null }): OpResult {
+  return inTaskRegion(d.project, b.id, () => applyDragHere(d, b)); // its region's working days
+}
+function applyDragHere(d: Draft, b: Parameters<typeof applyDrag>[1]): OpResult {
   // Reordered too? Only ever among its own siblings, so its group and links stay as they are.
   if (b.mode === "move" && b.slot != null) moveTo(d, b.id, d.task(b.id).parentId, b.slot);
   if (!b.delta) return {};
@@ -201,7 +206,10 @@ function nestTarget(rows: { level: number }[], i: number, dir: 1 | -1): number {
  * weekend still counts. Each as its full run of days with the same name, plus
  * any weekend straight after it.
  */
-function edgeHolidays(span: { start: Date; end: Date }, dir: 1 | -1): { name: string; start: Date; end: Date }[] {
+function edgeHolidays(p: Project, id: Id, span: { start: Date; end: Date }, dir: 1 | -1): { name: string; start: Date; end: Date }[] {
+  return inTaskRegion(p, id, () => edgeHolidaysHere(span, dir)); // the holidays of the bar's own region
+}
+function edgeHolidaysHere(span: { start: Date; end: Date }, dir: 1 | -1): { name: string; start: Date; end: Date }[] {
   const out: { name: string; start: Date; end: Date }[] = [];
   let d = dir > 0 ? span.end : addDays(span.start, -1);
   for (let n = 0; n < 31 && !isWorkday(d); n++, d = addDays(d, dir)) {
@@ -253,7 +261,7 @@ type Editing = {
   insert?: boolean;
   /** Drawn on the timeline: a stand-alone task; Enter just saves (no next row, no links). */
   single?: boolean;
-  restore?: Link | null;
+  restore?: Link[];
 };
 /**
  * A bar being dragged. x0 is where the press was (client px); cx0/cy0 the same point on the
@@ -269,7 +277,7 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holidaysKey = "", progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, dateFormat = "mdy", onPinch, onError, onReady, onHistory }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, dateFormat = "mdy", onPinch, onError, onReady, onHistory }: Props) {
   setNewTaskDays(newTaskDays); // module settings read by createTask and History
   setUndoLevels(undoLevels);
   setDateFormat(dateFormat);
@@ -301,7 +309,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
 
   // A different working week changes every end date: re-check the dependency
   // rules (dependents follow, as far as their planned dates allow). Not an undo step.
-  const weekKey = `${workWeek.join()}|${holidaysKey}`; // the working calendar
+  applyCalendar(calendar); // for all the date maths (a no-op while it's the same calendar)
+  const weekKey = calendarKey(calendar); // what the schedule depends on
   const lastWeek = useRef(weekKey);
   useEffect(() => {
     if (lastWeek.current === weekKey || !project) return;
@@ -485,7 +494,56 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   const axisRef = useRef(axis);
   axisRef.current = axis;
   const xOf = useCallback((d: Date) => axis.x(d), [axis]);
+  const xOfRef = useRef(xOf);
+  xOfRef.current = xOf;
   const scale = useMemo(() => scaleRows(range, zoomLevel, ppd), [range, zoomLevel, ppd, weekKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * Days off, shaded in each row by its own region's calendar. With one region a day off is
+   * a narrow column, and where the timeline has day columns (Day view, or Week view zoomed
+   * in) that column is shaded already. Anything else (every day off once there are several
+   * regions, as no column narrows then; or any day off once the columns are weeks) is shaded
+   * here, just in the rows of that region's groups. At Month scale only holidays show.
+   */
+  const dayCells = scale[scale.length - 1].cells[0]?.days === 1;
+  const offRuns = useMemo(() => {
+    const out = new Map<string, { start: Date; end: Date; name?: string }[]>();
+    for (const r of calendar.regions) {
+      const runs: { start: Date; end: Date; name?: string }[] = [];
+      for (let i = 0; i < range.days; i++) {
+        const d = addDays(range.start, i);
+        const [off, name] = inRegion(r.id, () => [!isWorkday(d), holidayOn(d)] as const);
+        if (!off) continue;
+        if (dayCells && isNarrowDay(d)) continue; // its (narrow) column is shaded already
+        if (zoomLevel === "month" && !name) continue;
+        const last = runs[runs.length - 1];
+        if (last && last.end.getTime() === d.getTime() && last.name === name) last.end = addDays(d, 1);
+        else runs.push({ start: d, end: addDays(d, 1), name });
+      }
+      if (runs.length) out.set(r.id, runs);
+    }
+    return out;
+  }, [calendar, range, weekKey, dayCells, zoomLevel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const regionShading = useMemo(() => {
+    if (!offRuns.size || !project) return null;
+    const def = calendar.regions[0].id;
+    const blocks: { region: string; from: number; to: number }[] = []; // runs of rows in one region
+    rows.forEach((r, i) => {
+      const region = regionOf(project, r.task.id) ?? def;
+      const last = blocks[blocks.length - 1];
+      if (last && last.region === region && last.to === i) last.to = i + 1;
+      else blocks.push({ region, from: i, to: i + 1 });
+    });
+    return blocks.flatMap((b) =>
+      (offRuns.get(b.region) ?? []).map((run) => (
+        <div
+          key={`${b.region}-${b.from}-${run.start.getTime()}`}
+          className="gd-region-off"
+          title={run.name ? (calendar.regions.length > 1 ? `${run.name} (${regionName(b.region)})` : run.name) : undefined}
+          style={{ left: xOf(run.start), width: xOf(run.end) - xOf(run.start), top: b.from * ROW_H, height: (b.to - b.from) * ROW_H }}
+        />
+      )),
+    );
+  }, [offRuns, rows, project, calendar, xOf]);
   const headerH = scale.length === 3 ? HEADER_H3 : HEADER_H;
   const headerHRef = useRef(headerH);
   headerHRef.current = headerH;
@@ -568,12 +626,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
     return () => onReady?.(null);
   }, [onReady]);
   useEffect(() => {
-    if (import.meta.env.DEV) (window as any).__chart = { project: () => proj.current(), rows: () => visibleRows(proj.current()!), continuing: () => !!continueFrom.current };
+    if (import.meta.env.DEV) (window as any).__chart = { project: () => proj.current(), rows: () => visibleRows(proj.current()!), continuing: () => !!continueFrom.current, xOf: (y: number, m: number, d: number) => xOfRef.current(new Date(y, m - 1, d)) };
   }, [proj]);
 
   // ---- inline entry ------------------------------------------------------------------
   const startEdit = useCallback(
-    (id: Id, mode: EditMode, opts: { fresh?: boolean; chainPrev?: Id | null; insert?: boolean; restore?: Link | null; single?: boolean } = {}) => {
+    (id: Id, mode: EditMode, opts: { fresh?: boolean; chainPrev?: Id | null; insert?: boolean; restore?: Link[]; single?: boolean } = {}) => {
       const p = proj.current();
       const t = p?.tasks[id];
       if (!p || !t) return;
@@ -582,7 +640,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
         mode === "owner" ? (t.owner ?? "")
         : mode === "start" ? fullDate(span.start)
         : mode === "end" ? fullDate(addDays(span.end, -1))
-        : mode === "duration" ? String(t.duration === 0 && !hasKids(p, id) ? 0 : workdaysBetween(span.start, span.end))
+        : mode === "duration" ? String(t.duration === 0 && !hasKids(p, id) ? 0 : inTaskRegion(p, id, () => workdaysBetween(span.start, span.end)))
         : mode === "progress" ? String(Math.round(t.progress * 100))
         : t.text === DEFAULT_TASK_NAME ? "" : t.text;
       setDraft(value);
@@ -634,8 +692,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
         if (mode === "progress") return setProgress(d, id, parseInt(text, 10) / 100);
         const days =
           mode === "duration"
-            ? durationDays(parseLength(text) ?? {}, t.start)
-            : workdaysThrough(t.start, parseDate(text)!);
+            ? inTaskRegion(d.project, id, () => durationDays(parseLength(text) ?? {}, t.start))
+            : inTaskRegion(d.project, id, () => workdaysThrough(t.start, parseDate(text)!));
         return resize(d, id, t.start, days ?? t.duration);
       });
     },
@@ -707,8 +765,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
       act(
         (d) => {
           deleteTask(d, e.id);
-          const r = e.restore;
-          if (r && d.tasks[r.source] && d.tasks[r.target] && !d.links[r.id]) {
+          for (const r of e.restore ?? []) {
+            if (!d.tasks[r.source] || !d.tasks[r.target] || d.links[r.id]) continue;
             // Deleting the row bridged the chain with a new link; swap it for the original.
             for (const l of Object.values(d.links)) if (l.source === r.source && l.target === r.target) d.removeLink(l.id);
             d.putLink(r);
@@ -979,7 +1037,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   const onMenu = async (action: string, id: Id) => {
     switch (action) {
       case "add": {
-        // Chained in: starts where this one ends, gated by it, and gating the next one.
+        // Chained in: after this task (gated by it, gating what it gated), or on a group, as its last task.
         const ins = act((d) => insertAfter(d, id));
         if (ins) startEdit(ins.id, "name", { fresh: true, insert: true, restore: ins.replaced });
         break;
@@ -1428,7 +1486,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                       key={c.start.getTime()}
                       className={`gd-scale-cell${c.weekend ? " weekend" : ""}${isToday ? " today" : ""}${monday ? " mon" : ""}${weekDates ? " wk" : ""}`}
                       style={{ left: xOf(c.start), width: xOf(addDays(c.start, c.days)) - xOf(c.start) }}
-                      title={isToday ? "Today" : c.days === 1 ? holidayOn(c.start) : undefined}
+                      title={isToday ? "Today" : c.days === 1 ? holidayLabel(c.start) : undefined}
                     >
                       {weekDates ? (
                         <>
@@ -1536,6 +1594,28 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                         </span>
                       </span>
                       <span className="gd-text">{t.text}</span>
+                      {isSummary && calendar.regions.length > 1 && (() => {
+                        // A group's region: set here, or (muted) the one it follows from the group it's in.
+                        const inherited = regionName(regionOf(project, t.parentId));
+                        return (
+                          <select
+                            className={`gd-region${t.region ? "" : " inherited"}`}
+                            value={t.region && calendar.regions.some((r) => r.id === t.region) ? t.region : ""}
+                            aria-label="Region"
+                            title={t.region ? `Region: ${regionName(t.region)}` : `Region: ${inherited} (follows ${t.parentId ? "its group" : "the default"})`}
+                            onPointerDown={(ev) => ev.stopPropagation()}
+                            onDoubleClick={(ev) => ev.stopPropagation()}
+                            onChange={(ev) => run((d) => setRegion(d, t.id, ev.target.value || null))}
+                          >
+                            <option value="">{inherited} (auto)</option>
+                            {calendar.regions.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.name || "Unnamed"}
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      })()}
                       {t.owner && !columns.includes("owner") && <span className="gd-owner" title="Owner">{t.owner}</span>}
                     </>
                   )}
@@ -1572,7 +1652,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                   const text =
                     c.id === "start" ? shortDate(span.start)
                     : c.id === "end" ? shortDate(addDays(span.end, -1))
-                    : c.id === "duration" ? (!isSummary && t.duration === 0 ? "◆" : `${workdaysBetween(span.start, span.end)}d`)
+                    : c.id === "duration" ? (!isSummary && t.duration === 0 ? "◆" : `${inTaskRegion(project, t.id, () => workdaysBetween(span.start, span.end))}d`)
                     : c.id === "progress" ? `${Math.round(rollupProgress(project, t.id, progDrag) * 100)}%`
                     : (t.owner ?? "");
                   return (
@@ -1626,6 +1706,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
               style={{ left: xOf(c.start), width: xOf(addDays(c.start, c.days)) - xOf(c.start), height: bodyH }} // stop at the last row
             />
           ))}
+          {regionShading}
           {rows.map((r, i) => (
             <div key={r.task.id} className={`gd-row-bg${isSel(r.task.id) ? " selected" : ""}`} style={{ top: i * ROW_H, height: ROW_H }} />
           ))}
@@ -1643,7 +1724,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
           })()}
           {/* Dragging a bar's edge up against a holiday: a dotted box over the holiday in that row, named. */}
           {barDrag && barDrag.mode !== "move" && rowIndex.has(barDrag.id) &&
-            edgeHolidays(shownSpan(project, barDrag.id), barDrag.mode === "resize-r" ? 1 : -1).map((h) => {
+            edgeHolidays(project, barDrag.id, shownSpan(project, barDrag.id), barDrag.mode === "resize-r" ? 1 : -1).map((h) => {
               const left = xOf(h.start);
               const width = xOf(addDays(h.end, 1)) - left;
               // Too long for one line at 10px (~5.6px a character)? Smaller, two centred lines.
@@ -1667,7 +1748,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
               <div
                 key={t.id}
                 data-bar-id={t.id}
-                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}${linkDrag?.target === t.id ? " link-target" : ""}${barDrag?.id === t.id && barDrag.mode === "resize-l" && edgeHolidays(shownSpan(project, t.id), -1).length ? " name-yields" : ""}`}
+                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}${linkDrag?.target === t.id ? " link-target" : ""}${barDrag?.id === t.id && barDrag.mode === "resize-l" && edgeHolidays(project, t.id, shownSpan(project, t.id), -1).length ? " name-yields" : ""}`}
                 style={{ left: b.left, top: b.top, width: b.width, height: BAR_H, ...cssColor(t.id) }}
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
@@ -1683,7 +1764,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                         const s = shownSpan(project, t.id);
                         const out = [];
                         for (let d = s.start; d < s.end; d = addDays(d, 1)) {
-                          if (isWorkday(d)) continue;
+                          if (inTaskRegion(project, t.id, () => isWorkday(d))) continue; // its region's days off
                           const x = xOf(d);
                           out.push(<span key={d.getTime()} className="gd-offday" style={{ left: x - b.left, width: xOf(addDays(d, 1)) - x }} />);
                         }

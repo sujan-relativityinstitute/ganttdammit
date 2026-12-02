@@ -82,6 +82,18 @@ export class LocalStorageStore implements ProjectStore {
     };
   }
 
+  async loadCalendar(id: string): Promise<string | null> {
+    return this.db.projects.find((p) => p.id === id)?.calendar ?? null;
+  }
+
+  async saveCalendar(id: string, calendar: string): Promise<void> {
+    const p = this.db.projects.find((x) => x.id === id);
+    if (!p) return;
+    p.calendar = calendar;
+    p.updated_at = nowIso();
+    this.persist();
+  }
+
   async saveTask(t: TaskInput): Promise<void> {
     const now = nowIso();
     const i = this.db.tasks.findIndex((x) => x.id === t.id);

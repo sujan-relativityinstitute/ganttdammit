@@ -3,6 +3,8 @@
 export interface Project {
   id: string;
   name: string;
+  /** JSON: the project's regions and holidays (see ProjectCalendar); null before regions existed. */
+  calendar?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -31,6 +33,8 @@ export interface TaskRow {
   owner: string | null;
   /** Palette key chosen for the task, or null to follow its phase (rows before colours: missing). */
   color?: string | null;
+  /** A group's region id (its tasks follow it), or null to follow the group it's in. */
+  region?: string | null;
   created_at: string;
   updated_at: string;
 }

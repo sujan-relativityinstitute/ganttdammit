@@ -70,7 +70,7 @@ export function rekeyBundle(bundle: ProjectBundle): {
     }));
 
   return {
-    project: { id: projectId, name: bundle.project.name, created_at: now, updated_at: now },
+    project: { id: projectId, name: bundle.project.name, calendar: bundle.project.calendar ?? null, created_at: now, updated_at: now },
     tasks,
     links,
   };

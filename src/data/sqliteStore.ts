@@ -68,21 +68,30 @@ export class SqliteStore implements ProjectStore {
     };
   }
 
+  async loadCalendar(id: string): Promise<string | null> {
+    const [row] = await this.db.select<{ calendar: string | null }[]>("SELECT calendar FROM projects WHERE id = $1", [id]);
+    return row?.calendar ?? null;
+  }
+
+  async saveCalendar(id: string, calendar: string): Promise<void> {
+    await this.db.execute("UPDATE projects SET calendar = $1, updated_at = $2 WHERE id = $3", [calendar, nowIso(), id]);
+  }
+
   async saveTask(t: TaskInput): Promise<void> {
     const now = nowIso();
     await this.db.execute(
       `INSERT INTO tasks (id, project_id, parent_id, text, type, start_date,
-                          duration, progress, sort_order, is_open, owner, planned_start, color, progress_before, done_snapshot, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16, $11, $11)
+                          duration, progress, sort_order, is_open, owner, planned_start, color, progress_before, done_snapshot, region, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16, $17, $11, $11)
        ON CONFLICT(id) DO UPDATE SET
          parent_id = excluded.parent_id, text = excluded.text, type = excluded.type,
          start_date = excluded.start_date, duration = excluded.duration,
          progress = excluded.progress, sort_order = excluded.sort_order,
          is_open = excluded.is_open, owner = excluded.owner,
          planned_start = excluded.planned_start, color = excluded.color,
-         progress_before = excluded.progress_before, done_snapshot = excluded.done_snapshot, updated_at = excluded.updated_at`,
+         progress_before = excluded.progress_before, done_snapshot = excluded.done_snapshot, region = excluded.region, updated_at = excluded.updated_at`,
       [t.id, t.project_id, t.parent_id, t.text, t.type, t.start_date,
-       t.duration, t.progress, t.sort_order, t.is_open ? 1 : 0, now, t.owner, t.planned_start ?? null, t.color ?? null, t.progress_before ?? null, t.done_snapshot ?? null],
+       t.duration, t.progress, t.sort_order, t.is_open ? 1 : 0, now, t.owner, t.planned_start ?? null, t.color ?? null, t.progress_before ?? null, t.done_snapshot ?? null, t.region ?? null],
     );
     await this.touchProject(t.project_id, now);
   }
@@ -133,8 +142,8 @@ export class SqliteStore implements ProjectStore {
 
   private async insertProject(p: Project) {
     await this.db.execute(
-      "INSERT INTO projects (id, name, created_at, updated_at) VALUES ($1, $2, $3, $4)",
-      [p.id, p.name, p.created_at, p.updated_at],
+      "INSERT INTO projects (id, name, calendar, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)",
+      [p.id, p.name, p.calendar ?? null, p.created_at, p.updated_at],
     );
   }
 

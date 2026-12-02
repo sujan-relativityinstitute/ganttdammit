@@ -603,3 +603,48 @@ describe("group progress", () => {
     expect(rollupProgress(p, g)).toBeCloseTo(0.6); // (2 + 4) / 10
   });
 });
+
+describe("⋮ + on a group: add as its last task, chained", () => {
+  const D2 = (m: number, d: number) => new Date(2026, m - 1, d);
+  it("goes in last, gated by the old last task, and takes over what that task gated", async () => {
+    const { insertAfter } = await import("./ops");
+    let p = emptyProject();
+    const ids: Record<string, string> = {};
+    p = edit(p, (d) => {
+      ids.g = createTask(d, { parentId: null, start: D2(12, 1) });
+      ids.a = createTask(d, { parentId: ids.g, start: D2(12, 1) });
+      ids.b = createTask(d, { parentId: ids.g, start: D2(12, 1) });
+      addLink(d, ids.a, ids.b);
+      ids.x = createTask(d, { parentId: null, start: D2(12, 1) }); // next phase's first task
+      addLink(d, ids.b, ids.x);
+    }).project;
+    let res!: { id: string; replaced: unknown[] };
+    p = edit(p, (d) => { res = insertAfter(d, ids.g); }).project;
+    const n = res.id;
+    expect(p.tasks[n].parentId).toBe(ids.g);
+    expect(visibleRows(p).map((r) => r.task.id)).toEqual([ids.g, ids.a, ids.b, n, ids.x]);
+    const links = Object.values(p.links).map((l) => `${l.source}>${l.target}`);
+    expect(links).toContain(`${ids.b}>${n}`); // the old last task gates it
+    expect(links).toContain(`${n}>${ids.x}`); // and it gates what that one gated
+    expect(links).not.toContain(`${ids.b}>${ids.x}`);
+    expect(res.replaced).toHaveLength(1);
+    expect(p.tasks[n].start.getTime()).toBe(spanOf(p, ids.b).end.getTime());
+    expect(p.tasks[ids.x].start.getTime()).toBeGreaterThanOrEqual(spanOf(p, n).end.getTime()); // pushed along
+  });
+
+  it("after a nested group (no links on groups) it just starts where that ends", async () => {
+    const { insertAfter } = await import("./ops");
+    let p = emptyProject();
+    const ids: Record<string, string> = {};
+    p = edit(p, (d) => {
+      ids.g = createTask(d, { parentId: null, start: D2(12, 1) });
+      ids.sub = createTask(d, { parentId: ids.g, start: D2(12, 1) });
+      ids.s1 = createTask(d, { parentId: ids.sub, start: D2(12, 1) });
+    }).project;
+    let res!: { id: string; replaced: unknown[] };
+    p = edit(p, (d) => { res = insertAfter(d, ids.g); }).project;
+    expect(p.tasks[res.id].parentId).toBe(ids.g);
+    expect(Object.keys(p.links)).toHaveLength(0);
+    expect(p.tasks[res.id].start.getTime()).toBe(spanOf(p, ids.sub).end.getTime());
+  });
+});

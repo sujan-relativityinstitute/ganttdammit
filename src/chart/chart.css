@@ -232,6 +232,8 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-timeline { position: relative; overflow: hidden; z-index: 0; isolation: isolate; /* bars/links stack inside, never over the tasklist */ }
 .gd-gridline { position: absolute; top: 0; border-left: 1px solid var(--grid); pointer-events: none; }
 .gd-gridline.weekend { background: var(--weekend); }
+/* a day off in only some regions: shaded in those regions' rows, full width */
+.gd-region-off { position: absolute; background: var(--weekend); pointer-events: none; }
 .gd-row-bg { position: absolute; left: 0; right: 0; border-bottom: 1px solid var(--grid); pointer-events: none; }
 .gd-row-bg.selected { background: var(--sel-fade-line) no-repeat, color-mix(in srgb, var(--sel) 70%, transparent); }
 .gd-today { position: absolute; top: 0; box-sizing: border-box; background: color-mix(in srgb, var(--today) 10%, transparent); border-left: 1px solid color-mix(in srgb, var(--today) 40%, transparent); pointer-events: none; z-index: 0; } /* today's column: peach, with a soft orange line on its left */
@@ -479,3 +481,14 @@ body.gd-edge-held .gd-link-zone { display: none; }
 
 /* dragging the view by its empty space */
 .gd-chart.panning, .gd-chart.panning * { cursor: grabbing !important; user-select: none; }
+
+/* A group's region (shown once the project has two): a small tag after its name, a native
+   list to change it. Muted and dashed while it just follows the group it's in. */
+.gd-region {
+  flex: none; margin-right: 6px; padding: 0 6px; height: 18px; max-width: 120px;
+  font: inherit; font-size: 11px; color: var(--fg); background: transparent;
+  border: 1px solid var(--border); border-radius: 9px; cursor: pointer;
+  appearance: none; -webkit-appearance: none; text-overflow: ellipsis;
+}
+.gd-region.inherited { color: var(--muted); border-style: dashed; }
+.gd-region:hover { border-color: var(--muted); }

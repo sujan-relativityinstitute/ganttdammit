@@ -22,6 +22,10 @@ export interface ProjectStore {
 
   loadProject(id: string): Promise<ProjectData>;
 
+  /** The project's calendar (regions + holidays) as JSON, or null if it has none yet. */
+  loadCalendar(id: string): Promise<string | null>;
+  saveCalendar(id: string, calendar: string): Promise<void>;
+
   /** Insert or update by id. created_at is preserved on update. */
   saveTask(task: TaskInput): Promise<void>;
   deleteTask(id: string): Promise<void>;

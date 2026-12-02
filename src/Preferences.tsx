@@ -1,8 +1,8 @@
+import { saveThemePref, type ThemePref } from "./theme";
 import { DATE_FORMATS, DATE_FORMAT_IDS, type DateFormatId } from "./entry/dateFormat";
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_WORK_WEEK, setHolidays, setWorkWeek, type WorkWeek } from "./model/calendar";
+import { type HolidaySpec, type ProjectCalendar, type Region } from "./model/calendar";
 
-const KEY = "gd.workweek";
 
 /** A cog outline: 8 flat-topped teeth around a ring (so it can't be mistaken for the theme toggle's sun). */
 const COG = (() => {
@@ -16,19 +16,6 @@ const COG = (() => {
   return d + "Z";
 })();
 const DAYS: [number, string][] = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [0, "Sun"]];
-
-/** The saved working week (Mon–Fri by default), applied to the scheduling maths. */
-export function loadWorkWeek(): WorkWeek {
-  let w: WorkWeek = DEFAULT_WORK_WEEK;
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (Array.isArray(v) && v.length === 7 && v.some(Boolean)) w = v.map(Boolean);
-  } catch {
-    /* default */
-  }
-  setWorkWeek(w);
-  return w;
-}
 
 /** View switches, each on by default and remembered in this browser. */
 export type ViewOption = "gridlines" | "fadeDaysOff" | "ownerPills";
@@ -46,44 +33,8 @@ export function loadView(): Record<ViewOption, boolean> {
 const VIEW_ROWS: { id: ViewOption; title: string; note: string }[] = [
   { id: "gridlines", title: "Gridlines", note: "Day and row lines, day-off shading" },
   { id: "fadeDaysOff", title: "Lighter bars on days off", note: "Over weekends and holidays" },
-  { id: "ownerPills", title: "Owner pills", note: "Owner beside each task name" },
+  { id: "ownerPills", title: "Owner's name in tasklist", note: "Beside each task name" },
 ];
-
-/** A holiday as stored and edited: dates as "YYYY-MM-DD". */
-export interface HolidayRow {
-  id: string;
-  name: string;
-  start: string;
-  end: string;
-}
-const HOL_KEY = "gd.holidays";
-const fromIso = (s: string) => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
-};
-/** Apply holidays to the scheduling maths (rows with a missing date are ignored). */
-function applyHolidays(rows: HolidayRow[]) {
-  setHolidays(
-    rows.flatMap((r) => {
-      const a = fromIso(r.start), b = fromIso(r.end || r.start);
-      return a && b ? [{ id: r.id, name: r.name, start: a, end: b }] : [];
-    }),
-  );
-}
-/** The saved holidays, applied to the scheduling maths. */
-export function loadHolidays(): HolidayRow[] {
-  let rows: HolidayRow[] = [];
-  try {
-    const v = JSON.parse(localStorage.getItem(HOL_KEY) ?? "[]");
-    if (Array.isArray(v)) rows = v.filter((r) => r && typeof r.start === "string");
-  } catch {
-    /* none */
-  }
-  applyHolidays(rows);
-  return rows;
-}
-/** What the chart re-settles on: the holidays' dates (not their names). */
-export const holidaysKey = (rows: HolidayRow[]) => rows.map((r) => `${r.start}~${r.end}`).join(",");
 
 const STEP_KEY = "gd.progressStep";
 export const PROGRESS_STEPS = [5, 10, 20, 25] as const;
@@ -155,14 +106,15 @@ const CATEGORIES: { id: Category; label: string }[] = [
  * hover (or click); the chosen category's settings sit on the right.
  *   Schedule: which days are working days (durations and lags count them).
  *   Holidays: any number of named date ranges that are days off too.
- *   View: timeline gridlines on or off.
+ *   View: appearance (System / Light / Dark), then timeline switches.
  */
 export function Preferences(props: {
-  workWeek: WorkWeek;
-  onChange: (w: WorkWeek) => void;
-  holidays: HolidayRow[];
-  onHolidays: (rows: HolidayRow[]) => void;
+  /** The current project's calendar (null while it loads). */
+  calendar: ProjectCalendar | null;
+  onCalendar: (c: ProjectCalendar) => void;
   view: Record<ViewOption, boolean>;
+  theme: ThemePref;
+  onTheme: (t: ThemePref) => void;
   onView: (v: Record<ViewOption, boolean>) => void;
   progressStep: number;
   onProgressStep: (n: number) => void;
@@ -175,7 +127,7 @@ export function Preferences(props: {
   dateFormat: DateFormatId;
   onDateFormat: (f: DateFormatId) => void;
 }) {
-  const { workWeek, onChange, holidays, onHolidays, view, onView, progressStep, onProgressStep, insertKey, onInsertKey, newTaskDays, onNewTaskDays, undoLevels, onUndoLevels, dateFormat, onDateFormat } = props;
+  const { calendar, onCalendar, view, onView, progressStep, onProgressStep, insertKey, onInsertKey, newTaskDays, onNewTaskDays, undoLevels, onUndoLevels, dateFormat, onDateFormat, theme, onTheme } = props;
   const [open, setOpen] = useState(false);
   const [cat, setCat] = useState<Category>("general");
   const root = useRef<HTMLDivElement>(null);
@@ -194,17 +146,29 @@ export function Preferences(props: {
     };
   }, [open]);
 
-  const toggleDay = (day: number) => {
-    const next = workWeek.map((on, i) => (i === day ? !on : on));
+  // ---- Schedule: the project's regions and holidays --------------------------------------
+  const regions = calendar?.regions ?? [];
+  const holidays = calendar?.holidays ?? [];
+  const multi = regions.length > 1;
+  const save = (patch: Partial<ProjectCalendar>) => calendar && onCalendar({ ...calendar, ...patch });
+  const editRegion = (id: string, patch: Partial<Region>) => save({ regions: regions.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
+  const toggleDay = (r: Region, day: number) => {
+    const next = r.workWeek.map((on, i) => (i === day ? !on : on));
     if (!next.some(Boolean)) return; // keep at least one working day
-    setWorkWeek(next);
-    try {
-      localStorage.setItem(KEY, JSON.stringify(next));
-    } catch {
-      /* a per-viewer preference */
-    }
-    onChange(next);
+    editRegion(r.id, { workWeek: next });
   };
+  const addRegion = () => {
+    const id = crypto.randomUUID();
+    save({ regions: [...regions, { id, name: "", workWeek: [...regions[0].workWeek] }] });
+    requestAnimationFrame(() => (document.querySelector(`[data-region="${id}"] .prefs-region-name`) as HTMLInputElement | null)?.focus());
+  };
+  // A region's own holidays go with it; groups set to it fall back to the default region.
+  // A holiday only that region took goes with it; one shared with others just drops it.
+  const removeRegion = (id: string) =>
+    save({
+      regions: regions.filter((r) => r.id !== id),
+      holidays: holidays.flatMap((h) => (!h.regions.includes(id) ? [h] : h.regions.length === 1 ? [] : [{ ...h, regions: h.regions.filter((r) => r !== id) }])),
+    });
   const setOption = (k: ViewOption, on: boolean) => {
     try {
       localStorage.setItem(VIEW_KEYS[k], on ? "on" : "off");
@@ -213,17 +177,8 @@ export function Preferences(props: {
     }
     onView({ ...view, [k]: on });
   };
-  const count = workWeek.filter(Boolean).length;
-  const saveHolidays = (rows: HolidayRow[]) => {
-    applyHolidays(rows);
-    try {
-      localStorage.setItem(HOL_KEY, JSON.stringify(rows));
-    } catch {
-      /* a per-viewer preference */
-    }
-    onHolidays(rows);
-  };
-  const editHoliday = (id: string, patch: Partial<HolidayRow>) =>
+  const saveHolidays = (rows: HolidaySpec[]) => save({ holidays: rows });
+  const editHoliday = (id: string, patch: Partial<HolidaySpec>) =>
     saveHolidays(
       holidays.map((r) => {
         if (r.id !== id) return r;
@@ -237,9 +192,25 @@ export function Preferences(props: {
   const addHoliday = () => {
     const today = new Date();
     const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-    saveHolidays([...holidays, { id: crypto.randomUUID(), name: "", start: iso, end: iso }]);
+    saveHolidays([...holidays, { id: crypto.randomUUID(), name: "", start: iso, end: iso, regions: [] }]);
     requestAnimationFrame(() => (document.querySelector(".prefs-hol-row:last-child .prefs-hol-name") as HTMLInputElement | null)?.focus());
   };
+  const days = (r: Region) => (
+    <div className="prefs-days" role="group" aria-label={multi ? `Working days: ${r.name || "region"}` : "Working days"}>
+      {DAYS.map(([d, name]) => (
+        <button
+          key={d}
+          type="button"
+          className={r.workWeek[d] ? "on" : ""}
+          aria-pressed={r.workWeek[d]}
+          title={r.workWeek[d] ? `${name}: working day` : `${name}: day off`}
+          onClick={() => toggleDay(r, d)}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div className="prefs" ref={root}>
@@ -334,30 +305,53 @@ export function Preferences(props: {
                 </label>
               </section>
             )}
-            {cat === "schedule" && (
+            {cat === "schedule" && calendar && (
               <section aria-label="Schedule">
-                <div className="prefs-label">Working days</div>
-                <div className="prefs-days" role="group" aria-label="Working days">
-                  {DAYS.map(([d, name]) => (
-                    <button
-                      key={d}
-                      type="button"
-                      className={workWeek[d] ? "on" : ""}
-                      aria-pressed={workWeek[d]}
-                      title={workWeek[d] ? `${name}: working day` : `${name}: day off`}
-                      onClick={() => toggleDay(d)}
-                    >
-                      {name}
-                    </button>
-                  ))}
-                </div>
-                <p className="prefs-note">Durations and lags count working days only ({count} a week).</p>
+                {!multi ? (
+                  <>
+                    <div className="prefs-label">Working days</div>
+                    {days(regions[0])}
+                    <p className="prefs-note">Durations and lags count working days only ({regions[0].workWeek.filter(Boolean).length} a week).</p>
+                  </>
+                ) : (
+                  <>
+                    <div className="prefs-label">Regions</div>
+                    <p className="prefs-note prefs-note-top">Each with its own working days and holidays. Set a group's region in the tasklist.</p>
+                    <div className="prefs-regions">
+                      {regions.map((r, i) => (
+                        <div key={r.id} className="prefs-region" data-region={r.id}>
+                          <div className="prefs-region-head">
+                            <input
+                              className="prefs-region-name"
+                              placeholder={i === 0 ? "Region name, e.g. US" : "Region name, e.g. China"}
+                              value={r.name}
+                              aria-label="Region name"
+                              onChange={(e) => editRegion(r.id, { name: e.target.value })}
+                            />
+                            {i === 0 ? (
+                              <span className="prefs-region-default" title="Tasks not in a group with a region use this one">Default</span>
+                            ) : (
+                              <button type="button" className="prefs-hol-del" title="Remove region" aria-label="Remove region" onClick={() => removeRegion(r.id)}>
+                                ×
+                              </button>
+                            )}
+                          </div>
+                          {days(r)}
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+                <button type="button" className="prefs-region-add" onClick={addRegion}>
+                  + Add region
+                </button>
+                {!multi && <span className="prefs-note prefs-inline-note">For teams with different days off</span>}
                 <div className="prefs-label prefs-label-gap">Holidays</div>
                 <p className="prefs-note prefs-note-top">Days off, not counted in durations.</p>
                 {holidays.length > 0 && (
                   <div className="prefs-hols">
                     {holidays.map((h) => (
-                      <div key={h.id} className="prefs-hol-row">
+                      <div key={h.id} className={`prefs-hol-row${multi ? " multi" : ""}`}>
                         <input
                           className="prefs-hol-name"
                           placeholder="Name, e.g. Chinese NY"
@@ -365,6 +359,9 @@ export function Preferences(props: {
                           aria-label="Holiday name"
                           onChange={(e) => editHoliday(h.id, { name: e.target.value })}
                         />
+                        {multi && (
+                          <RegionPicker regions={regions} value={h.regions} onChange={(ids) => editHoliday(h.id, { regions: ids })} />
+                        )}
                         <input type="date" value={h.start} aria-label="First day" title="First day" onChange={(e) => editHoliday(h.id, { start: e.target.value })} />
                         <span className="prefs-hol-to">–</span>
                         <input type="date" value={h.end} aria-label="Last day" title="Last day" onChange={(e) => editHoliday(h.id, { end: e.target.value })} />
@@ -467,6 +464,29 @@ export function Preferences(props: {
             )}
             {cat === "view" && (
               <section aria-label="View" className="prefs-rows">
+                <div className="prefs-row">
+                  <span>
+                    <span className="prefs-row-title">Appearance</span>
+                    <span className="prefs-row-note">System follows your computer</span>
+                  </span>
+                  <span className="prefs-seg" role="radiogroup" aria-label="Appearance">
+                    {(["system", "light", "dark"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        role="radio"
+                        aria-checked={theme === t}
+                        className={theme === t ? "on" : ""}
+                        onClick={() => {
+                          saveThemePref(t);
+                          onTheme(t);
+                        }}
+                      >
+                        {t[0].toUpperCase() + t.slice(1)}
+                      </button>
+                    ))}
+                  </span>
+                </div>
                 {VIEW_ROWS.map((r) => (
                   <label key={r.id} className="prefs-row">
                     <span>
@@ -488,6 +508,60 @@ export function Preferences(props: {
               </section>
             )}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Which regions take a holiday: a compact button ("All regions", or "CN, TW") that opens a
+ * checklist right under it, in place (no floating popup). Ticking "All regions" clears the
+ * list; unticking the last region goes back to all.
+ */
+function RegionPicker({ regions, value, onChange }: { regions: Region[]; value: string[]; onChange: (ids: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  const listed = value.filter((id) => regions.some((r) => r.id === id));
+  const label = listed.length ? regions.filter((r) => listed.includes(r.id)).map((r) => r.name || "Unnamed").join(", ") : "All regions";
+  const toggle = (id: string) => onChange(listed.includes(id) ? listed.filter((x) => x !== id) : regions.map((r) => r.id).filter((x) => x === id || listed.includes(x)));
+  return (
+    <div
+      className={`prefs-hol-region${open ? " open" : ""}`}
+      ref={box}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.stopPropagation(); // closes this list, not Preferences
+          setOpen(false);
+        }
+      }}
+    >
+      <button type="button" className="prefs-hol-region-btn" aria-label="Holiday regions" aria-expanded={open} title={`Taken by: ${label}`} onClick={() => setOpen((v) => !v)}>
+        <span>{label}</span>
+        <svg viewBox="0 0 10 6" aria-hidden="true">
+          <path d="M1 1l4 4 4-4" />
+        </svg>
+      </button>
+      {open && (
+        <div className="prefs-hol-region-list" role="group" aria-label="Regions taking this holiday">
+          <label>
+            <input type="checkbox" checked={!listed.length} onChange={() => onChange([])} />
+            All regions
+          </label>
+          {regions.map((r) => (
+            <label key={r.id}>
+              <input type="checkbox" checked={listed.includes(r.id)} onChange={() => toggle(r.id)} />
+              {r.name || "Unnamed"}
+            </label>
+          ))}
         </div>
       )}
     </div>

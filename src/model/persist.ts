@@ -43,6 +43,7 @@ export function projectFromRows(tasks: TaskRow[], links: LinkRow[]): Project {
       isOpen: !!r.is_open,
       owner: r.owner ?? null,
       color: r.color ?? null,
+      region: r.region ?? null,
     };
   }
   // A parent that no longer exists would orphan its subtree: lift it to the top.
@@ -78,6 +79,7 @@ function taskToRow(p: Project, t: Task, projectId: string): TaskInput {
     is_open: t.isOpen,
     owner: t.owner,
     color: t.color,
+    region: t.region,
   };
 }
 

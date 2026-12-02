@@ -16,6 +16,7 @@ import {
   type Id,
   type Link,
   type Project,
+  inTaskRegion,
 } from "./project";
 import { addWorkdays, nextWorkday, prevWorkday, workdaysBetween } from "./calendar";
 
@@ -37,6 +38,10 @@ import { addWorkdays, nextWorkday, prevWorkday, workdaysBetween } from "./calend
 
 /** Earliest start `id` may have given its incoming links, or null if unconstrained. */
 export function earliestStart(p: Project, id: Id): Date | null {
+  // In the task's own region: its start must be one of its working days, lags count them.
+  return inTaskRegion(p, id, () => earliestStartHere(p, id));
+}
+function earliestStartHere(p: Project, id: Id): Date | null {
   const own = spanOf(p, id);
   const length = workdaysBetween(own.start, own.end); // working days
   const milestone = isMilestone(p, id);
@@ -76,12 +81,13 @@ export function earliestStart(p: Project, id: Id): Date | null {
 function shiftTo(d: Draft, id: Id, start: Date): Id[] {
   const p = d.project;
   // Shift by working days, so every subtask keeps its weekday rhythm.
-  const delta = workdaysBetween(spanOf(p, id).start, nextWorkday(start));
+  // Counted in its own region, each subtask stepped in its own.
+  const delta = inTaskRegion(p, id, () => workdaysBetween(spanOf(p, id).start, nextWorkday(start)));
   if (!delta) return [];
   const leaves = hasChildren(p, id) ? descendantsOf(p, id).filter((c) => !hasChildren(p, c)) : [id];
   // A push moves `start` only: `planned` keeps where the user had it.
   for (const c of leaves)
-    d.updateTask(c, { start: addWorkdays(nextWorkday(d.task(c).start), delta), planned: d.task(c).planned });
+    inTaskRegion(p, c, () => d.updateTask(c, { start: addWorkdays(nextWorkday(d.task(c).start), delta), planned: d.task(c).planned }));
   return leaves;
 }
 

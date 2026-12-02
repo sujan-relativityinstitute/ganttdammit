@@ -15,6 +15,7 @@ import {
   type LinkType,
   type Project,
   type Task,
+  inTaskRegion,
 } from "./project";
 import { dropGroupLinks, enforce, linkProblem, relax, settleFreed, type EnforceResult } from "./schedule";
 import { addWorkdays, nextWorkday, workdaysBetween, workdaysThrough } from "./calendar";
@@ -47,12 +48,13 @@ export function createTask(
   const id = opts.id ?? newId();
   const order = siblings(d, opts.parentId);
   const index = Math.max(0, Math.min(opts.index ?? order.length, order.length));
+  const start = inTaskRegion(d.project, opts.parentId, () => nextWorkday(startOfDay(opts.start ?? new Date()))); // its group's working days
   d.putTask({
     id,
     parentId: opts.parentId,
     text: DEFAULT_TASK_NAME,
-    start: nextWorkday(startOfDay(opts.start ?? new Date())),
-    planned: nextWorkday(startOfDay(opts.start ?? new Date())),
+    start,
+    planned: start,
     duration: newTaskDays,
     progress: 0,
     progressBefore: null,
@@ -61,6 +63,7 @@ export function createTask(
     isOpen: true,
     owner: null,
     color: null,
+    region: null,
   });
   order.splice(index, 0, id);
   d.setOrder(order);
@@ -77,28 +80,49 @@ export function createBelow(d: Draft, id: Id, start?: Date): Id {
 }
 
 /**
- * The ⋮ menu's +: a new task right below `id`, chained into the plan. It starts
- * where `id` ends, `id` gates it, and it gates the next task in the nest. If `id`
- * already gated that next task, the new task takes its place in the chain
- * (A → B becomes A → new → B); `replaced` is that old link, so cancelling the
- * new row can put it back. After a group (no dependencies) it just adds the row.
+ * The ⋮ menu's + (and the insert hotkey): a new task chained into the plan.
+ *
+ * After a plain task `id`: right below it, starting where it ends, gated by it. If a
+ * task follows in the nest, the new one gates it (A → B becomes A → new → B). If `id`
+ * was the last in its nest, the new task takes over everything `id` gated, so the
+ * chain carries on through it (A → X becomes A → new → X).
+ *
+ * On a group: the new task goes in as the group's last task, chained after the one
+ * that was last (the same rules). If that's a group itself, it just starts where that
+ * one ends (groups take no dependencies).
+ *
+ * `replaced`: the links the new task took over, so cancelling the new row can put
+ * them back.
  */
-export function insertAfter(d: Draft, id: Id): { id: Id; replaced: Link | null } {
-  const isGroup = hasChildren(d.project, id);
-  const nid = createBelow(d, id, isGroup ? undefined : spanOf(d.project, id).end);
-  if (isGroup) return { id: nid, replaced: null };
-  addLink(d, id, nid);
+export function insertAfter(d: Draft, id: Id): { id: Id; replaced: Link[] } {
+  if (hasChildren(d.project, id)) {
+    const kids = siblings(d, id);
+    const last = kids[kids.length - 1];
+    if (!hasChildren(d.project, last)) return insertAfter(d, last);
+    return { id: createTask(d, { parentId: id, start: spanOf(d.project, last).end }), replaced: [] };
+  }
+  const nid = createBelow(d, id, spanOf(d.project, id).end);
   const sibs = siblings(d, d.task(nid).parentId);
   const next = sibs[sibs.indexOf(nid) + 1];
-  let replaced: Link | null = null;
+  const replaced: Link[] = [];
   if (next && !hasChildren(d.project, next)) {
     const old = Object.values(d.links).find((l) => l.source === id && l.target === next);
     if (old) {
-      replaced = old;
+      replaced.push(old);
       d.removeLink(old.id);
     }
+    addLink(d, id, nid);
     addLink(d, nid, next);
-  }
+  } else if (!next) {
+    // Last in its nest: whatever `id` gated, the new task gates now.
+    const out = Object.values(d.links).filter((l) => l.source === id);
+    for (const l of out) {
+      replaced.push(l);
+      d.removeLink(l.id);
+    }
+    addLink(d, id, nid);
+    for (const l of out) if (!linkProblem(d.project, { source: nid, target: l.target, type: l.type })) addLink(d, nid, l.target, l.type, l.lag);
+  } else addLink(d, id, nid);
   return { id: nid, replaced };
 }
 
@@ -317,6 +341,9 @@ export function outdent(d: Draft, id: Id): OpResult {
 
 /** Apply a parsed quick entry ("Name [start, end|days]") to a task. */
 export function applyEntry(d: Draft, id: Id, p: ParsedEntry): OpResult {
+  return inTaskRegion(d.project, id, () => applyEntryHere(d, id, p));
+}
+function applyEntryHere(d: Draft, id: Id, p: ParsedEntry): OpResult {
   const t = d.task(id);
   const patch: Partial<Task> = {};
   if (p.name) patch.text = p.name;
@@ -414,32 +441,56 @@ export function setOpen(d: Draft, id: Id, isOpen: boolean) {
 /** Move a task (summary: all its subtasks) so its span starts on `start`. */
 export function moveDates(d: Draft, id: Id, start: Date): OpResult {
   const p = d.project;
-  const to = nextWorkday(startOfDay(start)); // tasks start on working days
+  const to = inTaskRegion(p, id, () => nextWorkday(startOfDay(start))); // tasks start on working days (their region's)
   if (!hasChildren(p, id)) {
     if (to.getTime() === d.task(id).start.getTime()) return {};
     d.updateTask(id, { start: to });
     return relax(d, [id]);
   }
-  // Moving a summary shifts every subtask by the same number of working days,
-  // carrying each one's remembered position along with it.
-  const delta = workdaysBetween(spanOf(p, id).start, to);
+  // Moving a summary shifts every subtask by the same number of working days (counted in
+  // the summary's region, stepped in each subtask's own), carrying each one's remembered
+  // position along with it.
+  const delta = inTaskRegion(p, id, () => workdaysBetween(spanOf(p, id).start, to));
   if (!delta) return {};
   const leaves = descendantsOf(p, id).filter((c) => !hasChildren(p, c));
   for (const c of leaves) {
     const t = d.task(c);
-    d.updateTask(c, {
-      start: addWorkdays(nextWorkday(t.start), delta),
-      planned: addWorkdays(nextWorkday(t.planned), delta),
-    });
+    inTaskRegion(p, c, () =>
+      d.updateTask(c, {
+        start: addWorkdays(nextWorkday(t.start), delta),
+        planned: addWorkdays(nextWorkday(t.planned), delta),
+      }),
+    );
   }
   return relax(d, [id, ...leaves]);
+}
+
+/**
+ * Put a group (and so every task in it that doesn't sit in a group of its own region) in
+ * region `region`, or null to follow the group it's in. Durations keep their working days,
+ * now counted in the new region; starts that land on its days off move to its next
+ * working day, and dependents follow.
+ */
+export function setRegion(d: Draft, id: Id, region: string | null): OpResult {
+  if (!hasChildren(d.project, id)) return { error: "Regions are set on groups." };
+  if ((d.task(id).region ?? null) === region) return {};
+  d.updateTask(id, { region });
+  const leaves = descendantsOf(d.project, id).filter((c) => !hasChildren(d.project, c));
+  for (const c of leaves) {
+    const t = d.task(c);
+    inTaskRegion(d.project, c, () => {
+      const start = nextWorkday(t.start), planned = nextWorkday(t.planned);
+      if (start.getTime() !== t.start.getTime() || planned.getTime() !== t.planned.getTime()) d.updateTask(c, { start, planned });
+    });
+  }
+  return relax(d, leaves);
 }
 
 /** Change a plain task's start and/or duration (bar resize). */
 export function resize(d: Draft, id: Id, start: Date, duration: number): OpResult {
   if (hasChildren(d.project, id)) return { error: "A summary's length comes from its subtasks." };
   // 0 makes it a milestone (typed "0" or the ◆ toggle); drags always give 1+.
-  d.updateTask(id, { start: nextWorkday(startOfDay(start)), duration: Math.max(0, Math.round(duration)) });
+  d.updateTask(id, { start: inTaskRegion(d.project, id, () => nextWorkday(startOfDay(start))), duration: Math.max(0, Math.round(duration)) });
   return relax(d, [id]);
 }
 

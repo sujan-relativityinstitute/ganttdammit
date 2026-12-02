@@ -35,10 +35,16 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Date format setting (11/29/2026 by default; day-first and month-name options); typed dates follow its order
 - [x] Hover colour swatches slide out of a row's dot (no popup)
 - [x] Row dot doubles as a progress ring (outer half fills clockwise; solid when done)
-- [x] Owner pills setting (Preferences → View, on by default)
+- [x] "Owner's name in tasklist" setting (Preferences → View, on by default)
 - [x] Milestones are open ◆ outlines until done, then filled
 - [x] Drag empty timeline space to pan in any direction (tasklist follows)
 - [x] Drag a bar up/down to reorder it within its own group, together with moving it in time
+- [x] Appearance (System / Light / Dark) moved into Preferences → View
+- [x] Regions: per-region working days and holidays, set on groups; calendar saved with the project
+- [x] A holiday can belong to several regions (Chinese New Year: China and Taiwan)
+- [x] ⋮ + on a group adds its last task, chained after the old last one and taking over its dependency
+- [x] Day-off shading per row in its region's calendar at every zoom (Month: holidays only); with several regions no day column narrows
+- [ ] Regions: set on individual tasks, owner → region, built-in country holiday lists
 - [x] Gated tasks: dragging the start edge left does nothing
 
 ## Now
@@ -90,7 +96,19 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [ ] Shared-drive use, one person at a time: lock file ("opened by …"), conflict check before saving
 - [ ] Store builds and purchase (Mac App Store, Microsoft Store, Play Store)
 
+## Competitive notes: regions and calendars (researched Dec 2026)
+Why regions work the way they do, and what to say about them. Pricing changes often: re-check before quoting it.
+
+- **Others tie calendars to people.** Wrike (task schedules follow the assignee), GanttPRO and OmniPlan (personal resource calendars), Primavera P6 (resource calendars), and MS Project (project → task → resource calendars, layered). To make a factory's festival count, you first model the people, or invent placeholder "users". That's slow and roundabout, the opposite of a quick first draft. **GanttDammit ties a calendar to a place:** set a region on a phase, done.
+- **Higher tiers and seats are expensive for the feature.** Wrike's task-level schedules are Pinnacle/Apex only (not Free, Team or Business). MS Project is $10 / $30 / $55 per user per month (desktop app from Plan 3; Plan 5 off sale from May 2026). P6 is about £244 per user per month with a 25-user minimum (Oracle UK list). **GanttDammit: $5 once.**
+- **The simple tools don't do it at all.** Smartsheet: one calendar per sheet (its own community suggests splitting the project into sheets). monday.com: working days for the whole account, and holidays reportedly don't affect Gantt durations. Asana: holidays aren't excluded from working days (open request since 2018). TeamGantt: company holidays only.
+- **Seeing it.** No tool we found shades each region's own days off in just its rows. "Not found" isn't proof: check a couple hands-on before claiming it in marketing.
+- **Dates move only when you act.** Wrike users complain that schedule changes push their timelines with no way to lock them.
+- **Hourly calendars: not doing.** A niche (MS Project and OmniPlan schedule in hours); day granularity is right for a first-draft planning tool.
+- **Where we're behind (be ready for it):** regions only on groups for now; no people or workload views (by design); no time zones; no built-in country holiday lists yet; no MS Project import or export.
+
 ## Not doing
 - Real-time collaboration, accounts, comments, client portals, notifications
 - Board / calendar / RACI views, cost tracking, procurement
 - Built-in AI generator (maybe later, never required)
+- Calendars tied to people (resource calendars) and hour-level scheduling: slow to set up and niche; regions cover the real need

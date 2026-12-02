@@ -255,23 +255,6 @@ html, body, #root { height: 100%; margin: 0; }
 .chart { flex: 1; min-height: 0; position: relative; }
 .loading { padding: 24px; color: var(--muted); }
 
-/* light/dark toggle: a round button; the moon shows in light mode, the sun in dark */
-.toolbar .theme-toggle {
-  position: relative; width: 30px; height: 30px; padding: 0; border-radius: 50%;
-  display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
-  color: var(--muted);
-}
-.toolbar .theme-toggle:hover { color: var(--fg); border-color: var(--muted); }
-.theme-toggle svg {
-  position: absolute; width: 16px; height: 16px;
-  transition: transform 0.35s ease, opacity 0.25s ease;
-}
-.theme-toggle .sun { transform: rotate(-90deg) scale(0.4); opacity: 0; }
-.theme-toggle .moon { transform: none; opacity: 1; }
-.theme-toggle.dark .sun { transform: none; opacity: 1; }
-.theme-toggle.dark .moon { transform: rotate(90deg) scale(0.4); opacity: 0; }
-@media (prefers-reduced-motion: reduce) { .theme-toggle svg { transition: none; } }
-
 /* Preferences: ⚙ button + panel (categories left, switching on hover; settings right) */
 .prefs { position: relative; display: inline-flex; }
 .prefs-panel {
@@ -306,7 +289,32 @@ html, body, #root { height: 100%; margin: 0; }
 .prefs-hol-to { color: var(--muted); }
 .toolbar .prefs-hol-del { padding: 0 6px; border: 0; background: transparent; color: var(--muted); font-size: 15px; line-height: 1; }
 .toolbar .prefs-hol-del:hover { color: var(--danger); }
-.toolbar .prefs-hol-add { padding: 4px 8px; font-size: 12px; color: var(--fg); }
+.toolbar .prefs-hol-add, .toolbar .prefs-region-add { padding: 4px 8px; font-size: 12px; color: var(--fg); }
+/* Regions (Preferences → Schedule): a name, then that region's working days */
+.prefs-regions { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
+.prefs-region-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.toolbar .prefs-region-name { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; padding: 3px 6px; }
+.prefs-region-default { flex: none; font-size: 11px; color: var(--muted); padding-right: 4px; }
+.toolbar .prefs-region-add { margin-top: 8px; }
+.prefs-inline-note { display: inline; margin-left: 8px; }
+/* with regions, a holiday takes two lines: name and region, then its dates */
+.prefs-hol-row.multi { flex-wrap: wrap; align-items: flex-start; row-gap: 3px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.prefs-hol-row.multi .prefs-hol-name { flex: 1 1 calc(100% - 120px); }
+.prefs-hol-region { flex: none; width: 112px; }
+.toolbar .prefs-hol-region-btn {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  padding: 3px 6px; font-size: 11px; color: var(--fg); text-align: left;
+}
+.prefs-hol-region-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prefs-hol-region-btn svg { flex: none; width: 9px; height: 6px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.prefs-hol-region.open .prefs-hol-region-btn svg { transform: rotate(180deg); }
+/* the checklist opens in place, under the button */
+.prefs-hol-region-list {
+  margin-top: 3px; padding: 4px 6px; display: flex; flex-direction: column; gap: 3px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 11px;
+}
+.prefs-hol-region-list label { display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.prefs-hol-region-list input { margin: 0; accent-color: var(--control); }
 .toolbar .prefs-select { flex: none; padding: 3px 6px; font-size: 12px; cursor: pointer; }
 .prefs-label-gap { margin-top: 16px; }
 .prefs-note.prefs-note-top { margin: 0 0 8px; }
@@ -314,6 +322,12 @@ html, body, #root { height: 100%; margin: 0; }
 .prefs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
 .prefs-row-title { display: block; font-weight: 600; }
 .prefs-row-note { display: block; color: var(--muted); margin-top: 2px; }
+/* a small segmented choice (Appearance) */
+.prefs-seg { flex: none; display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.toolbar .prefs-seg button { padding: 3px 9px; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; }
+.toolbar .prefs-seg button + button { border-left: 1px solid var(--border); }
+.toolbar .prefs-seg button:hover { color: var(--fg); }
+.toolbar .prefs-seg button.on { color: var(--fg); background: var(--hover, color-mix(in srgb, var(--fg) 8%, transparent)); font-weight: 600; }
 /* on/off switch */
 .toolbar .prefs-switch {
   flex: none; position: relative; width: 34px; height: 20px; padding: 0; border: 0; border-radius: 10px;
@@ -328,6 +342,7 @@ html, body, #root { height: 100%; margin: 0; }
 /* gridlines off (Preferences → View): no day or row lines on the timeline, and no
    day-off shading down the chart (it counts as part of the grid) */
 .app.no-grid .gd-gridline { border-left-color: transparent; background: transparent; }
+.app.no-grid .gd-region-off { display: none; }
 .app.no-grid .gd-row-bg { border-bottom-color: transparent; }
 /* lighter bars on days off turned off (Preferences → View) */
 .app.no-fade .gd-offday { display: none; }

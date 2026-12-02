@@ -6,9 +6,10 @@ import { columnWidth, zoomBy } from "./chart/scale";
 import { confirmDialog } from "./confirm";
 import { ProjectPicker } from "./ProjectPicker";
 import { Icon } from "./chart/icons";
-import { ThemeToggle } from "./ThemeToggle";
+import { loadThemePref, useTheme } from "./theme";
 import { Tooltips } from "./Tooltips";
-import { Preferences, holidaysKey, loadHolidays, loadInsertKey, loadNewTaskDays, loadUndoLevels, loadDateFormat, loadProgressStep, loadView, loadWorkWeek } from "./Preferences";
+import { Preferences, loadInsertKey, loadNewTaskDays, loadUndoLevels, loadDateFormat, loadProgressStep, loadView } from "./Preferences";
+import { useProjectCalendar } from "./projectCalendar";
 import "./App.css";
 import logo from "../logo.svg";
 
@@ -63,14 +64,14 @@ export default function App() {
     setZoom(z.level);
     setZoomValue(z.value);
   }, []);
-  const [workWeek, setWorkWeekState] = useState(loadWorkWeek); // also applies it to the scheduling maths
   const [progressStep, setProgressStep] = useState(loadProgressStep);
   const [insertKey, setInsertKey] = useState(loadInsertKey);
   const [newTaskDays, setNewTaskDays] = useState(loadNewTaskDays);
   const [undoLevels, setUndoLevels] = useState(loadUndoLevels);
   const [dateFormat, setDateFormat] = useState(loadDateFormat);
+  const [themePref, setThemePref] = useState(loadThemePref);
+  useTheme(themePref);
   const [view, setView] = useState(loadView); // View switches: gridlines, lighter bars on days off
-  const [holidays, setHolidaysState] = useState(loadHolidays); // also applies them to the scheduling maths
   const [error, setError] = useState<string | null>(null);
   const [chartApi, setChartApi] = useState<ChartApi | null>(null);
   const [history, setHistory] = useState({ canUndo: false, canRedo: false });
@@ -108,6 +109,8 @@ export default function App() {
   }, [refresh, report]);
 
   const current = projects.find((p) => p.id === currentId) ?? null;
+  // The project's own working calendar: regions, working weeks, holidays (Preferences → Schedule).
+  const { calendar, setCalendar } = useProjectCalendar(store, currentId, report);
 
   const run = (fn: (s: ProjectStore) => Promise<void>) => () => {
     if (store) fn(store).catch(report);
@@ -184,8 +187,7 @@ export default function App() {
         <button onClick={onImport}>Import…</button>
         <button onClick={onExport} disabled={!current}>Export…</button>
         <span className="spacer" />
-        <Preferences workWeek={workWeek} onChange={setWorkWeekState} holidays={holidays} onHolidays={setHolidaysState} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} dateFormat={dateFormat} onDateFormat={setDateFormat} />
-        <ThemeToggle />
+        <Preferences calendar={calendar} onCalendar={setCalendar} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} dateFormat={dateFormat} onDateFormat={setDateFormat} theme={themePref} onTheme={setThemePref} />
 
         <div className="zoom-control">
           <div className="zoom" role="group" aria-label="Timeline scale">
@@ -217,7 +219,7 @@ export default function App() {
       )}
 
       <main className="chart">
-        {store && currentId ? (
+        {store && currentId && calendar ? (
           <Chart
             key={currentId}
             store={store}
@@ -225,8 +227,7 @@ export default function App() {
             zoomLevel={zoom}
             zoomValue={zoomValue}
             onPinch={onPinch}
-            workWeek={workWeek}
-            holidaysKey={holidaysKey(holidays)}
+            calendar={calendar}
             progressStep={progressStep}
             insertKey={insertKey}
             newTaskDays={newTaskDays}

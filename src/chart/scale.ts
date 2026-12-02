@@ -1,4 +1,4 @@
-import { isWorkday } from "../model/calendar";
+import { isNarrowDay } from "../model/calendar";
 import { addDays, daysBetween, startOfDay } from "../model/project";
 
 export type ZoomLevel = "day" | "week" | "month";
@@ -114,7 +114,7 @@ export function scaleRows(range: { start: Date; end: Date }, level: ZoomLevel, p
   const year = (d: Date) => new Date(d.getFullYear() + 1, 0, 1);
   const days = (label: (d: Date) => string) => {
     const c = cells(start, end, (d) => addDays(d, 1), startOfDay, label);
-    c.forEach((x) => (x.weekend = !isWorkday(x.start))); // non-working days (Preferences): narrow + shaded
+    c.forEach((x) => (x.weekend = isNarrowDay(x.start))); // days off (one region only): narrow + shaded
     return c;
   };
   if (level === "month") {
@@ -153,7 +153,7 @@ export function makeAxis(start: Date, days: number, ppd: number): Axis {
   const w: number[] = [];
   const cum: number[] = [0];
   for (let i = 0; i < days; i++) {
-    w.push(isWorkday(addDays(start, i)) ? ppd : ppd * DAY_OFF_WIDTH);
+    w.push(isNarrowDay(addDays(start, i)) ? ppd * DAY_OFF_WIDTH : ppd); // with several regions, nothing narrows
     cum.push(cum[i] + w[i]);
   }
   const width = cum[days];

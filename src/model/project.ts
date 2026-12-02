@@ -1,4 +1,4 @@
-import { workEnd } from "./calendar";
+import { inRegion, workEnd } from "./calendar";
 /**
  * In-memory project model. Pure TypeScript: no UI, no library.
  *
@@ -42,6 +42,8 @@ export interface Task {
   owner: string | null;
   /** Palette key ("blue", "teal", …) chosen for this task, or null to follow its phase. */
   color: string | null;
+  /** Region id set on a group (its tasks follow it), or null to follow the group it's in. See regionOf. */
+  region: string | null;
 }
 
 export interface Link {
@@ -110,11 +112,23 @@ export function descendantsOf(p: Project, id: Id): Id[] {
 
 export const isAncestor = (p: Project, ancestor: Id, id: Id) => ancestorsOf(p, id).includes(ancestor);
 
+/**
+ * The region a task counts its days in: the nearest region set on it or a group it's in
+ * (regions are set on groups), or null for the default region.
+ */
+export function regionOf(p: Project, id: Id | null): string | null {
+  for (let t = id ? p.tasks[id] : undefined, n = 0; t && n < 1000; t = t.parentId ? p.tasks[t.parentId] : undefined, n++)
+    if (t.region) return t.region;
+  return null;
+}
+/** Run date maths for task `id` in its own region (calendar.ts). */
+export const inTaskRegion = <T,>(p: Project, id: Id | null, fn: () => T): T => inRegion(regionOf(p, id), fn);
+
 /** Displayed span: own dates for a plain task, min..max of subtasks for a summary. */
 export function spanOf(p: Project, id: Id): { start: Date; end: Date } {
   const t = p.tasks[id];
   const kids = childrenOf(p, id);
-  if (!kids.length) return { start: t.start, end: endOf(t) };
+  if (!kids.length) return { start: t.start, end: inTaskRegion(p, id, () => endOf(t)) };
   let start: Date | null = null;
   let end: Date | null = null;
   for (const k of kids) {

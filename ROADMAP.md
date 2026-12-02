@@ -36,6 +36,9 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Hover colour swatches slide out of a row's dot (no popup)
 - [x] Row dot doubles as a progress ring (outer half fills clockwise; solid when done)
 - [x] Owner pills setting (Preferences → View, on by default)
+- [x] Milestones are open ◆ outlines until done, then filled
+- [x] Drag empty timeline space to pan in any direction (tasklist follows)
+- [x] Drag a bar up/down to reorder it within its own group, together with moving it in time
 - [x] Gated tasks: dragging the start edge left does nothing
 
 ## Now

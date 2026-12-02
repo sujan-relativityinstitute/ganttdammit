@@ -54,6 +54,7 @@ import {
   setProgress,
   setMilestone,
   moveDates,
+  moveTo,
   outdent,
   resize,
   setOpen,
@@ -132,7 +133,10 @@ const DROP_INSET = 8; // where the first ┐ link lands on the successor: just c
  * Apply a bar drag of `b.delta` calendar days. Moves snap the start to a
  * working day; edge drags set the start / last day and recount the working days.
  */
-function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"; delta: number }): OpResult {
+function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"; delta: number; slot?: number | null }): OpResult {
+  // Reordered too? Only ever among its own siblings, so its group and links stay as they are.
+  if (b.mode === "move" && b.slot != null) moveTo(d, b.id, d.task(b.id).parentId, b.slot);
+  if (!b.delta) return {};
   const s = spanOf(d.project, b.id);
   const last = addDays(s.end, -1);
   if (b.mode === "move") return moveDates(d, b.id, addDays(s.start, b.delta));
@@ -149,6 +153,23 @@ function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"
   return resize(d, b.id, start, workdaysThrough(start, last));
 }
 const dragPreview = (p: Project, b: Parameters<typeof applyDrag>[1]) => edit(p, (d) => void applyDrag(d, b)).project;
+
+/**
+ * Where among its siblings a bar dragged to `y` (timeline content px) would go, or null for where it
+ * is. Measured on the rows as they were when the drag began, so the live reorder can't feed back.
+ * Small wobble is ignored: nothing changes until it's dragged most of a row up or down, and a
+ * sibling is only taken once the pointer is a fifth of a row into it. Never leaves its group:
+ * past the first or last sibling, it stays first or last.
+ */
+function slotAt(p: Project, id: Id, y: number, dy: number): number | null {
+  if (Math.abs(dy) < ROW_H * 0.6) return null;
+  const sibs = childrenOf(p, p.tasks[id].parentId).map((t) => t.id);
+  const at = new Map(visibleRows(p).map((r, i) => [r.task.id, i]));
+  const row = Math.floor((y - Math.sign(dy) * ROW_H * 0.2) / ROW_H);
+  let k = 0;
+  sibs.forEach((sid, j) => { if (row >= (at.get(sid) ?? Infinity)) k = j; });
+  return k === sibs.indexOf(id) ? null : k;
+}
 
 /** Day and month (e.g. 12/05) that a bar drag settles on (and an edge press) flashes. */
 const mmdd = (d: Date) => formatShort(d);
@@ -234,7 +255,12 @@ type Editing = {
   single?: boolean;
   restore?: Link | null;
 };
-type BarDrag = { id: Id; mode: "move" | "resize-l" | "resize-r"; x0: number; delta: number; active: boolean };
+/**
+ * A bar being dragged. x0 is where the press was (client px); cx0/cy0 the same point on the
+ * timeline's content, so the drag stays true while the view scrolls under it. `slot` is the
+ * place among its siblings a move would drop it at (null: where it is).
+ */
+type BarDrag = { id: Id; mode: "move" | "resize-l" | "resize-r"; x0: number; cx0: number; cy0: number; delta: number; slot: number | null; active: boolean };
 type LinkDrag = { source: Id; side: "start" | "end"; x0: number; y0: number; x: number; y: number; target?: Id };
 type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
 
@@ -433,7 +459,17 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   const inputRef = useRef<HTMLInputElement>(null);
 
   // ---- layout ----------------------------------------------------------------
-  const rows = useMemo(() => (project ? visibleRows(project) : []), [project]);
+  /**
+   * During a drag, the project as it would be if dropped now: the real
+   * move/resize (and reorder) run on a scratch copy, so the preview snaps to working
+   * days and shows dependents moving too, exactly as the drop will.
+   */
+  const preview = useMemo(
+    () => (project && barDrag?.active && (barDrag.delta || barDrag.slot != null) ? dragPreview(project, barDrag) : project),
+    [project, barDrag],
+  );
+  // Rows in the previewed order, so a bar dragged up or down takes its tasklist row along live.
+  const rows = useMemo(() => (preview ? visibleRows(preview) : []), [preview]);
   const colors = useMemo(() => (project ? taskColors(project) : new Map<Id, string>()), [project]);
   /** The row dot's progress ring: the task's percent done (live while its handle is dragged), or its group's rollup. */
   const dotPct = (id: Id, summary: boolean) =>
@@ -451,18 +487,11 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
   const xOf = useCallback((d: Date) => axis.x(d), [axis]);
   const scale = useMemo(() => scaleRows(range, zoomLevel, ppd), [range, zoomLevel, ppd, weekKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const headerH = scale.length === 3 ? HEADER_H3 : HEADER_H;
+  const headerHRef = useRef(headerH);
+  headerHRef.current = headerH;
   const timelineW = Math.ceil(axis.width);
   const bodyH = rows.length * ROW_H;
 
-  /**
-   * During a drag, the project as it would be if dropped now: the real
-   * move/resize run on a scratch copy, so the preview snaps to working days
-   * and shows dependents moving too, exactly as the drop will.
-   */
-  const preview = useMemo(
-    () => (project && barDrag?.active && barDrag.delta ? dragPreview(project, barDrag) : project),
-    [project, barDrag],
-  );
   /** A task's displayed span, including an in-progress drag preview. */
   const shownSpan = useCallback(
     (p: Project, id: Id) => spanOf(preview && preview.tasks[id] ? preview : p, id),
@@ -890,7 +919,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
     setSelected(null);
     if (ev.button !== 0 || editing) return;
     const r = timelineRef.current!.getBoundingClientRect();
-    if (ev.clientY - r.top < bodyH) return; // only below the last task
+    if (ev.clientY - r.top < bodyH) return panFrom(ev); // among the rows: drag the view; below them: draw a task
     const dayAt = (clientX: number) => Math.floor(axisRef.current.at(clientX - r.left));
     const a = dayAt(ev.clientX), x0 = ev.clientX;
     let cur: { a: number; b: number } | null = null;
@@ -914,6 +943,32 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+  };
+  /**
+   * Grab empty timeline space among the rows and drag to move the view, any direction. The
+   * tasklist lives in the same scroller, so its rows follow the timeline as it goes.
+   */
+  const panFrom = (ev: React.PointerEvent) => {
+    const el = scrollRef.current;
+    if (!el || (ev.target as Element).closest(".gd-bar, .gd-link-end, button, input, a")) return;
+    ev.preventDefault(); // no text selection while dragging
+    const x0 = ev.clientX, y0 = ev.clientY, sl = el.scrollLeft, st = el.scrollTop;
+    let moved = false;
+    const move = (e: PointerEvent) => {
+      if (!moved && Math.hypot(e.clientX - x0, e.clientY - y0) < 3) return; // a click, not a drag
+      if (!moved) { moved = true; el.classList.add("panning"); }
+      el.scrollLeft = sl - (e.clientX - x0);
+      el.scrollTop = st - (e.clientY - y0);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      el.classList.remove("panning");
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
   /** New task right below `id`, at its level, ready to type. */
   const addBelow = (id: Id) => {
@@ -1027,7 +1082,15 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
     if (ev.button !== 0) return;
     ev.stopPropagation();
     selectOnly(id);
-    setBarDragBoth({ id, mode, x0: ev.clientX, delta: 0, active: false });
+    const tl = timelineRef.current!.getBoundingClientRect();
+    setBarDragBoth({ id, mode, x0: ev.clientX, cx0: ev.clientX - tl.left, cy0: ev.clientY - tl.top, delta: 0, slot: null, active: false });
+    if (mode === "move") {
+      // Latched on: the open hand closes until release, wherever the pointer goes.
+      document.body.classList.add("gd-bar-held");
+      const off = () => { document.body.classList.remove("gd-bar-held"); window.removeEventListener("pointerup", off); window.removeEventListener("pointercancel", off); };
+      window.addEventListener("pointerup", off);
+      window.addEventListener("pointercancel", off);
+    }
     if (mode !== "move") {
       // Pressing an edge: flash the date it stands for right away, and fade the ↔
       // cursor to half strength while held so the date shows through it.
@@ -1062,31 +1125,54 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
         setFlash({ id: b.id, side: b.mode === "resize-r" ? "end" : "start", text: mmdd(date), key: ++flashKey.current });
       }, 250);
     };
+    let last: PointerEvent | null = null;
     const move = (ev: PointerEvent) => {
+      last = ev;
       const cur = barDragLive.current;
       if (!cur) return;
-      const dx = ev.clientX - cur.x0;
-      const active = cur.active || Math.abs(dx) > 3;
+      const tl = timelineRef.current?.getBoundingClientRect();
+      const x = ev.clientX - (tl?.left ?? 0), y = ev.clientY - (tl?.top ?? 0); // on the content
+      const active = cur.active || Math.hypot(x - cur.cx0, y - cur.cy0) > 3;
       // Whole days at every zoom level, measured on the axis (days off are narrower).
-      const left = timelineRef.current?.getBoundingClientRect().left ?? 0;
       const ax = axisRef.current;
-      const delta = Math.round(ax.at(ev.clientX - left) - ax.at(cur.x0 - left));
-      if (active !== cur.active || delta !== cur.delta) {
-        const next = { ...cur, active, delta };
+      const delta = Math.round(ax.at(x) - ax.at(cur.cx0));
+      // Moving a bar can also reorder it within its group (not resizing an edge).
+      const p = proj.current();
+      const slot = cur.mode === "move" && p?.tasks[cur.id] ? slotAt(p, cur.id, y, y - cur.cy0) : null;
+      if (active !== cur.active || delta !== cur.delta || slot !== cur.slot) {
+        const next = { ...cur, active, delta, slot };
         setBarDragBoth(next);
         if (active && delta !== cur.delta) scheduleFlash(next);
       }
     };
+    // Near an edge of the view, keep scrolling it (up/down only when moving a bar, not resizing).
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const el = scrollRef.current, cur = barDragLive.current;
+      if (!el || !last || !cur?.active) return;
+      const r = el.getBoundingClientRect(), E = 32, V = 10;
+      const top = r.top + headerHRef.current, left = r.left + listWRef.current;
+      const vx = last.clientX < left + E ? -V : last.clientX > r.right - E ? V : 0;
+      const vy = cur.mode !== "move" ? 0 : last.clientY < top + E ? -V : last.clientY > r.bottom - E ? V : 0;
+      if (!vx && !vy) return;
+      const sl = el.scrollLeft, st = el.scrollTop;
+      el.scrollLeft += vx;
+      el.scrollTop += vy;
+      if (el.scrollLeft !== sl || el.scrollTop !== st) move(last);
+    };
+    raf = requestAnimationFrame(tick);
     const up = () => {
       window.clearTimeout(settleTimer.current);
       const b = barDragLive.current;
       setBarDragBoth(null);
-      if (!b || !b.active || !b.delta) return;
-      run((d) => applyDrag(d, b));
+      if (!b || !b.active || (!b.delta && b.slot == null)) return;
+      run((d) => applyDrag(d, b)); // dates and order together: one undo step
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
     return () => {
+      cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };
@@ -1621,7 +1707,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
                     </>
                   );
                 })()}
-                {ms && <span className="gd-diamond" />}
+                {ms && <span className={`gd-diamond${isDone(project, t.id) ? " done" : ""}`} />}
                 {(() => {
                   const done = isDone(project, t.id);
                   return (
@@ -1766,21 +1852,18 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, workWeek, holida
  */
 function Bracket({ width, done = 0, id = "" }: { width: number; done?: number; id?: string }) {
   const w = Math.max(width, 24), t = 5, h = 15;
-  const flare = 4; // how far in from the tip the outer side meets the bar
-  const INNER_ANGLE = 50; // inner side's slope, degrees from horizontal
-  const leg = Math.min((h - t) / Math.tan((INNER_ANGLE * Math.PI) / 180), w / 2 - 1); // where it meets the bar (~8.4px)
-  const R = 3.5; // outer corner: how far down the leg it starts...
-  const Rx = 4.5; // ...and how far along the bar it ends (wider = shallower)
-  const r = 3; // inner corner, measured along each edge
-  const lo = Math.hypot(flare, h), ox = flare - (flare / lo) * R, oy = (h / lo) * R; // on the outer side, R from its corner
-  const li = Math.hypot(leg, h - t), ix = (leg / li) * r, iy = ((h - t) / li) * r; // step along the inner side
+  // Each end is one smooth curve on each side: the outer sweeps from the bar's top down to the tip,
+  // the inner starts further in and meets it there, so the thickness tapers steadily to a point.
+  const L = Math.min(12, w / 2 - 1); // where the outer curve leaves the bar's top
+  const Li = Math.min(15, w / 2); // where the inner curve leaves the bar's underside
   const d = [
     `M 0 ${h}`, // left tip (sharp), on the start date
-    `L ${ox} ${oy} Q ${flare} 0 ${flare + Rx} 0`, // outer top-left, rounded
-    `H ${w - flare - Rx} Q ${w - flare} 0 ${w - ox} ${oy}`, // outer top-right, rounded
-    `L ${w} ${h}`, // right tip (sharp), on the end date
-    `L ${w - leg + ix} ${t + iy} Q ${w - leg} ${t} ${w - leg - r} ${t}`, // inner right, rounded
-    `H ${leg + r} Q ${leg} ${t} ${leg - ix} ${t + iy}`, // inner left, rounded
+    `C 0.6 ${h * 0.45} ${L * 0.3} 0 ${L} 0`, // outer left
+    `H ${w - L}`,
+    `C ${w - L * 0.3} 0 ${w - 0.6} ${h * 0.45} ${w} ${h}`, // outer right, down to the right tip (on the end date)
+    `C ${w - 2.2} ${h * 0.55} ${w - Li * 0.45} ${t} ${w - Li} ${t}`, // inner right
+    `H ${Li}`,
+    `C ${Li * 0.45} ${t} 2.2 ${h * 0.55} 0 ${h}`, // inner left, back to the left tip
     "Z",
   ].join(" ");
   return (

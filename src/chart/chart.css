@@ -241,7 +241,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
   position: absolute; z-index: 2;
   display: flex; align-items: center; justify-content: center;
   /* remaining work: a soft tint of the task's colour; done work (.gd-progress): full colour */
-  background: color-mix(in srgb, var(--c, var(--bar)) 38%, var(--bg)); color: var(--bar-text);
+  background: color-mix(in srgb, var(--c, var(--bar)) 46%, var(--bg)); color: var(--bar-text);
   border-radius: var(--bar-radius); font-size: 13px; cursor: grab;
 }
 /* an outline in a mid tone of the colour (between the tint and the done colour);
@@ -330,8 +330,11 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-bar.milestone { background: transparent; overflow: visible; }
 .gd-diamond {
   position: absolute; left: 50%; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px;
-  background: var(--c, var(--milestone)); border-radius: 2px; transform: rotate(45deg); pointer-events: none;
+  /* open (a thick outline) until it's done, then filled in */
+  box-sizing: border-box; border: 3px solid var(--c, var(--milestone)); background: transparent;
+  border-radius: 2px; transform: rotate(45deg); pointer-events: none;
 }
+.gd-diamond.done { background: var(--c, var(--milestone)); }
 .gd-bar.milestone.selected { box-shadow: none; }
 .gd-bar.milestone.selected .gd-diamond { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .gd-bar.milestone .gd-flash { left: calc(100% + 6px); right: auto; color: var(--fg); } /* beside the diamond */
@@ -339,7 +342,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 /* A progress ring: the bar's pale tint, with the outer half of the radius filling clockwise in
    full colour from 12 o'clock as work gets done (--p); at 100% the whole dot is full colour. */
 .gd-dot {
-  --tint: color-mix(in srgb, var(--c, var(--bar)) 38%, var(--bg));
+  --tint: color-mix(in srgb, var(--c, var(--bar)) 46%, var(--bg));
   flex: none; width: 14px; height: 14px; margin: 0 6px 0 0; padding: 0; border: 0; border-radius: 50%;
   background:
     radial-gradient(circle closest-side, var(--tint) 50%, transparent calc(50% + 0.5px)),
@@ -347,7 +350,11 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
   cursor: pointer;
 }
 .gd-dot.done { background: var(--c, var(--bar)); }
-.gd-dot.ms { width: 9px; height: 9px; border-radius: 1.5px; transform: rotate(45deg); margin: 0 8px 0 2px; background: var(--c, var(--bar)); }
+.gd-dot.ms {
+  width: 10px; height: 10px; border-radius: 1.5px; transform: rotate(45deg); margin: 0 8px 0 2px;
+  box-sizing: border-box; border: 2px solid var(--c, var(--bar)); background: transparent; /* like the ◆: open until done */
+}
+.gd-dot.ms.done { background: var(--c, var(--bar)); }
 .gd-dot:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--bar)) 30%, transparent); }
 .gd-dotwrap { position: relative; flex: none; display: inline-flex; align-items: center; }
 /* The colour strip: slides out of the dot over the name, after a short hover (or at once on click). */
@@ -420,6 +427,9 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
   background: var(--toast-bg); color: var(--toast-fg); font-size: 13px; box-shadow: 0 4px 12px var(--shadow);
 }
 
+/* Holding a bar (or diamond, or bracket) to move it: the open hand closes. */
+body.gd-bar-held, body.gd-bar-held * { cursor: grabbing !important; user-select: none; }
+
 /* Holding a bar's edge: the same-size ↔ as the resize cursor, at 30%, so the flashed date shows through. */
 body.gd-edge-held, body.gd-edge-held * {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg opacity='0.3'%3E%3Cpath d='M4.5 12 8.5 8v2.6h7V8l4 4-4 4v-2.6h-7V16z' fill='%23000' stroke='%23fff' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E") 12 12, ew-resize !important;
@@ -466,3 +476,6 @@ body.gd-edge-held .gd-link-zone { display: none; }
   font-size: 10px; font-weight: 600; color: color-mix(in srgb, var(--bar) 70%, var(--fg));
 }
 .gd-timeline { cursor: default; }
+
+/* dragging the view by its empty space */
+.gd-chart.panning, .gd-chart.panning * { cursor: grabbing !important; user-select: none; }

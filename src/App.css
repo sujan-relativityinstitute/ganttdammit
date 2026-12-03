@@ -420,3 +420,7 @@ html, body, #root { height: 100%; margin: 0; }
 .toolbar .crit-toggle.on { border-color: var(--critical); color: var(--critical); font-weight: 600; }
 .toolbar .crit-toggle.on::before { background: var(--critical); opacity: 1; }
 .toolbar .baseline-btn.on { border-color: var(--muted); font-weight: 600; }
+.project-menu li.action { color: var(--fg); }
+.project-menu li.danger { color: var(--critical); }
+.project-menu li.danger.disabled { opacity: 0.4; cursor: default; }
+.project-menu li.action:hover, .project-menu li.danger:not(.disabled):hover { background: var(--toolbar-bg); }

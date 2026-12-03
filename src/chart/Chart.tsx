@@ -1163,8 +1163,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       case "outdent": run((d) => outdent(d, id)); break;
       case "owner": startEdit(id, "owner"); break;
       case "milestone": {
+        // A pinned milestone first becomes a plain milestone; clicked again, it turns back into a task.
         const t = proj.current()?.tasks[id];
-        if (t) run((d) => setMilestone(d, id, t.duration !== 0));
+        if (t?.pinned) run((d) => setPinned(d, id, false));
+        else if (t) run((d) => setMilestone(d, id, t.duration !== 0));
         break;
       }
       case "pin": {
@@ -1788,7 +1790,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                       ["owner", t.owner ? "Change owner" : "Set owner"],
                       ["outdent", "Outdent (Shift+Tab)"],
                       ["indent", "Indent (Tab)"],
-                      ["milestone", isSummary ? "A task with subtasks can't be a milestone" : t.duration === 0 ? "Make it a task" : "Make it a milestone"],
+                      ["milestone", isSummary ? "A task with subtasks can't be a milestone" : t.pinned ? "Unpin: make it a plain milestone" : t.duration === 0 ? "Make it a task" : "Make it a milestone"],
                       ["pin", isSummary || t.duration !== 0 ? "Only a milestone can be pinned" : t.pinned ? "Unpin: let dependencies move it again" : "Pin to its date: dependencies can't push it"],
                       ["add", "New task below"],
                     ] as const).map(([a, title]) => (

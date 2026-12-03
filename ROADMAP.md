@@ -1,6 +1,6 @@
 # GanttDammit roadmap
 
-A running list of planned features, checked off as they ship. The guiding goal: **a first-draft Gantt at the speed of thought**, with minimal clicks, no popups, and presentation-ready output, for one person building the plan. No collaboration features. Sold as a one-time app at $5.99, about $5 net per install after store fees (Mac App Store, Microsoft Store, Play Store; see Pricing below).
+A running list of planned features, checked off as they ship. The guiding goal: **a first-draft Gantt at the speed of thought**, with minimal clicks, no popups, and presentation-ready output, for one person building the plan. No collaboration features. Sold as a one-time desktop app (Tauri) at $10.99 per user, mainly from our own website, with the Microsoft Store and maybe the Mac App Store as extra channels (see Pricing and sales below).
 
 `[x]` done · `[~]` in progress · `[ ]` planned
 
@@ -106,16 +106,20 @@ A running list of planned features, checked off as they ship. The guiding goal: 
   - **Stale lock** (heartbeat older than about 10 minutes, e.g. after a crash or a laptop closed mid-edit): offer **Take over editing**, with a confirmation that names who had it and when they were last active.
   - **Conflict check before every save:** remember the file's fingerprint (hash and modified time) when it's opened or last saved. If the file on disk has changed since, don't overwrite it: save ours alongside as `Plan (Sujan's copy, 2026-12-02).gantt` and say so.
   - **Sync services' "conflicted copy" files** (Dropbox's `Plan (Sam's conflicted copy …).gantt`, OneDrive's `Plan-LAPTOP.gantt`, etc.): spot them next to the project on open and offer to open either version side by side and keep one. They are never deleted silently.
+  - **If we sell on the Mac App Store**, all of this has to work inside Apple's sandbox, which restricts writing files next to one the user opened (lock files, conflict copies, `.bak`): plan for security-scoped bookmarks or a single-package project format from the start.
   - **Atomic saves:** write to a temporary file in the same folder, flush it to disk, then rename it over the original, so a sync that catches a save partway through can't corrupt the project. Keep the previous version as a `.bak` (plus the autosave/backups item above).
 - [ ] Store builds and purchase (Mac App Store, Microsoft Store, Play Store)
+- [ ] **Licensing that works offline** (decided 2026-12-03; build with the desktop app). Direct sales get a **signed license key** (or a `.license` file): who bought it, purchase ID, date, and the major version it covers, signed with our private key. The app carries the public key and checks it locally: **no server contact on activation or at startup**, so locked-down factory and enterprise machines work (paste the key, or bring the file over on a USB stick). Not tied to a machine: one person, all their devices. Major-version upgrades are new keys, checked the same way. Trade-off accepted: a leaked key can't be revoked offline (at $5.99, a support-free app that always starts matters more); a later version could add an optional, never-blocking check when online. Store copies (Mac App Store, Microsoft Store) use the stores' own licensing, which also works offline.
 
-### Pricing (researched Dec 2026; re-check each store's console before setting prices)
-Goal: at least $5 net per install. Plan: **$5.99** in the US; set **€6.99 / £6.99** (or €7.99) by hand rather than taking the stores' converted prices.
+### Pricing and sales (decided 2026-12-02; details in PRODUCT/Market Research.md §6c; re-check fees before launch)
+**Price: US $10.99** per user, one-time (raised from $5.99). EU/UK not set yet; suggested **€11.99 / £10.99** (VAT-inclusive). One edition at launch; paid upgrades for major versions about every 2 years.
 
-- **Store fees, small developer (under $1M a year):** Apple 15% (Small Business Program: enrol before launch, or it's 30%); Google Play 10% on the first $1M in the US, EEA and UK from June 30, 2026 (15% in markets not yet switched); Microsoft Store 15% with its checkout, 0% with our own (a payment provider then takes about 3–5%).
-- **Tax:** US prices exclude sales tax; EU / UK prices include VAT (~20%), removed before the store's fee, so the same sticker pays less there.
-- **Net per sale:** $5.99 → $5.09 (Apple / Microsoft), $5.39 (Google). €6.99 → about €4.95 (Apple / Microsoft), €5.24 (Google). €7.99 → about €5.66 / €5.99. ($4.99 would net only $4.24–4.49.)
-- **Windows:** own checkout nets about $5.70 instead of $5.09, at the cost of setting up a payment provider.
+- **Our own website is the main channel**, selling through a merchant of record such as Paddle (5% + 50¢; it handles sales tax and VAT worldwide): about **$9.94** net per sale. That's where the cross-platform license key (Mac, Windows, Chromebook), paid upgrades and the customer relationship live. Evidence from other Mac developers (Rogue Amoeba, Kapeli, a Setapp survey; dated) is that most store buyers follow you to direct sales, and the margin is better.
+- **Microsoft Store: add early.** Cheap to be in, adds trust on Windows; non-game apps can keep 100% using their own payment system (confirm current terms). Tauri supports it.
+- **Mac App Store: optional, for discovery only.** About **$9.34** net (15% with the Small Business Program). Drawbacks for us: no paid upgrades (v2 has to be a new listing), a store purchase can't unlock Windows or Chromebook, and the mandatory sandbox restricts creating the lock file next to a project on a shared drive (see the shared-drive item: if we want this channel, the file/lock design must work inside the sandbox from day one).
+- **Chromebook:** Google Play (Android/PWA) or the web; to decide.
+- **Most discovery will happen outside the stores:** search ("Gantt chart maker", "MS Project alternative", "Gantt with regional holidays"), comparison pages, Product Hunt, Reddit (project-management and hardware/manufacturing communities), short "fewest clicks" demo videos.
+- **Tax:** US prices exclude sales tax; EU/UK prices include ~20% VAT, which comes off before any fee.
 
 ## Competitive notes: regions and calendars (researched Dec 2026)
 Why regions work the way they do, and what to say about them. Pricing changes often: re-check before quoting it.

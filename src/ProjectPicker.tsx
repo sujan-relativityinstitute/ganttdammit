@@ -4,7 +4,8 @@ import type { Project } from "./data";
 /**
  * One control for the current project: the field shows its name (type to
  * rename; Enter or leaving the field saves), and the ▾ opens the project list
- * with "New project…" at the bottom. Choosing that empties the field for the
+ * with "New project…", "Open a project file…", "Delete …" and "Recently deleted" at the
+ * bottom (the project actions live here, not on the toolbar). New project empties the field for the
  * new name: Enter creates it, Escape cancels; leaving the field creates it if a name was
  * typed, else cancels. While naming, App fades the chart (onCreatingChange).
  */
@@ -18,8 +19,12 @@ export function ProjectPicker(props: {
   /** Deleted projects kept in the archive, newest first: listed at the bottom to restore. */
   deleted?: { key: string; name: string; deletedAt: string }[];
   onRestore?: (key: string) => void;
+  /** Open a project file (.gantt.json) as a new project. */
+  onImport?: () => void;
+  /** Delete the current project (undefined while a deletion is counting down). */
+  onDelete?: () => void;
 }) {
-  const { projects, current, onSelect, onRename, onCreate, onCreatingChange, deleted = [], onRestore } = props;
+  const { projects, current, onSelect, onRename, onCreate, onCreatingChange, deleted = [], onRestore, onImport, onDelete } = props;
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [value, setValue] = useState(current?.name ?? "");
@@ -160,6 +165,42 @@ export function ProjectPicker(props: {
             <span className="check">+</span>
             New project…
           </li>
+          {onImport && (
+            <li
+              role="option"
+              aria-selected={false}
+              className="action"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setOpen(false);
+                onImport();
+              }}
+            >
+              <span className="check" />
+              Open a project file…
+            </li>
+          )}
+          {current && (
+            <>
+              <li className="divider" role="separator" />
+              <li
+                role="option"
+                aria-selected={false}
+                aria-disabled={!onDelete}
+                className={`danger${onDelete ? "" : " disabled"}`}
+                title="Deleted at once, with 10 seconds to undo; kept in Recently deleted"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (!onDelete) return;
+                  setOpen(false);
+                  onDelete();
+                }}
+              >
+                <span className="check" />
+                Delete “{current.name}”…
+              </li>
+            </>
+          )}
           {deleted.length > 0 && onRestore && (
             <>
               <li className="divider" role="separator" />

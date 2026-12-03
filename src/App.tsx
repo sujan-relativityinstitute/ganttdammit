@@ -220,7 +220,6 @@ export default function App() {
   // The archived copy for the pending deletion: its key once saved, or null if it couldn't be.
   // Nothing is ever deleted before this has resolved to a key.
   const archiving = useRef<Promise<string | null> | null>(null);
-  const deleteBtn = useRef<HTMLButtonElement>(null);
   const finishDelete = async (s: ProjectStore) => {
     const p = pendingDelete;
     if (!p) return;
@@ -235,7 +234,8 @@ export default function App() {
     if (!current || pendingDelete) return;
     const { id, name } = current;
     // Fade and count down at once (so a quick ⌘Z reaches Undo), saving the copy meanwhile.
-    const b = deleteBtn.current?.getBoundingClientRect(), main = document.querySelector("main.chart")?.getBoundingClientRect();
+    // the countdown points up at the project name (Delete is in its ▾ menu)
+    const b = document.querySelector(".project-picker input")?.getBoundingClientRect(), main = document.querySelector("main.chart")?.getBoundingClientRect();
     setPendingDelete({ id, name, x: b && main ? b.left + b.width / 2 - main.left : 200 });
     archiving.current = s.exportProject(id).then(archiveProject, () => null);
     const key = await archiving.current;
@@ -309,8 +309,9 @@ export default function App() {
           onCreatingChange={setNaming}
           deleted={archived}
           onRestore={restore}
+          onImport={onImport}
+          onDelete={pendingDelete ? undefined : onDelete}
         />
-        <button ref={deleteBtn} onClick={onDelete} disabled={!current || !!pendingDelete}>Delete</button>
         <span className="sep" />
         <button
           className="icon-btn"
@@ -333,7 +334,6 @@ export default function App() {
           <Icon name="redo" />
         </button>
         <span className="sep" />
-        <button onClick={onImport}>Import…</button>
         <ExportMenu disabled={!current} onPng={onExportImage("png")} onPdf={onExportImage("pdf")} onFile={onExport} />
         {/* plan analysis: its own group, apart from the scale on the right */}
         <span className="sep" />

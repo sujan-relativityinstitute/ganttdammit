@@ -583,10 +583,11 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   const crit = useMemo(() => (showCritical && project ? criticalPath(project) : null), [showCritical, project, weekKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const baselineNow = !!project && hasBaseline(project);
   useEffect(() => onBaseline?.(baselineNow), [baselineNow, onBaseline]);
-  /** Baseline ghosts: a thin grey bar under each row at its baseline dates (a small diamond for a milestone). */
+  /** Baseline ghosts: a thin grey bar under each task's row at its baseline dates (a small diamond for a milestone); none for groups. */
   const ghostEls = useMemo(() => {
     if (!showBaseline || !project) return null;
     return rows.map((r, i) => {
+      if (r.isSummary) return null; // groups: their tasks' ghosts say it (their slip is on hover and in Variance)
       const b = baselineOf(project, r.task.id);
       if (!b) return null;
       const top = i * ROW_H + ROW_H - 7;
@@ -595,7 +596,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
         return <div key={r.task.id} className="gd-ghost ms" style={{ left: centre - 4, top: top - 1 }} />;
       }
       const left = xOf(b.start);
-      return <div key={r.task.id} className={`gd-ghost${r.isSummary ? " group" : ""}`} style={{ left, top, width: Math.max(3, xOf(b.end) - left) }} />;
+      return <div key={r.task.id} className="gd-ghost" style={{ left, top, width: Math.max(3, xOf(b.end) - left) }} />;
     });
   }, [showBaseline, project, rows, xOf]);
   /** Holiday names in group rows (holidayTags.ts); hidden by Preferences → View when switched off. */
@@ -649,8 +650,15 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   // ---- toolbar API + dev handle ---------------------------------------------------
   const target = () => editing?.id ?? selected;
   const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false });
-  apiRef.current.setBaseline = () => void act((d) => setBaseline(d));
-  apiRef.current.clearBaseline = () => void act((d) => clearBaseline(d));
+  apiRef.current.setBaseline = () => {
+    const had = (() => { const p = proj.current(); return !!p && hasBaseline(p); })();
+    act((d) => setBaseline(d));
+    toast(`${had ? "Baseline replaced with" : "Baseline saved from"} today's plan · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
+  };
+  apiRef.current.clearBaseline = () => {
+    act((d) => clearBaseline(d));
+    toast(`Baseline cleared · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
+  };
   apiRef.current.hasBaseline = () => { const p = proj.current(); return !!p && hasBaseline(p); };
   apiRef.current.exportImage = async (format, name) => {
     const p = proj.current();

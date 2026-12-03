@@ -311,6 +311,16 @@ export default function App() {
           onRestore={restore}
           onImport={onImport}
           onDelete={pendingDelete ? undefined : onDelete}
+          hasBaseline={hasBase}
+          onSetBaseline={() => {
+            chartApi?.setBaseline();
+            setHasBase(true);
+            setShowBaseline(true);
+          }}
+          onClearBaseline={() => {
+            chartApi?.clearBaseline();
+            setHasBase(false);
+          }}
         />
         <span className="sep" />
         <button
@@ -337,22 +347,29 @@ export default function App() {
         <ExportMenu disabled={!current} onPng={onExportImage("png")} onPdf={onExportImage("pdf")} onFile={onExport} />
         {/* plan analysis: its own group, apart from the scale on the right */}
         <span className="sep" />
-        <BaselineMenu
+        {/* Baseline: a toggle like Critical path. With no baseline yet, the first click saves today's
+            plan as one (and shows it); Set again / Clear are in the project ▾ menu. */}
+        <button
+          type="button"
+          className={`baseline-btn${showBaseline && hasBase ? " on" : ""}`}
+          aria-pressed={showBaseline && hasBase}
           disabled={!current || !chartApi}
-          shown={showBaseline}
-          has={hasBase}
-          onOpen={() => setHasBase(!!chartApi?.hasBaseline())}
-          onSet={() => {
-            chartApi?.setBaseline();
-            setHasBase(true);
-            setShowBaseline(true);
+          title={!hasBase ? "Save today's plan as the baseline, and show it" : showBaseline ? "Hide the baseline" : "Show the baseline: grey bars at its dates"}
+          onClick={() => {
+            if (!hasBase) {
+              chartApi?.setBaseline();
+              setHasBase(true);
+              setShowBaseline(true);
+            } else setShowBaseline((v) => !v);
           }}
-          onToggle={() => setShowBaseline((v) => !v)}
-          onClear={() => {
-            chartApi?.clearBaseline();
-            setHasBase(false);
-          }}
-        />
+        >
+          {/* a bar, with its baseline ghost underneath it, further left */}
+          <svg className="baseline-icon" width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+            <rect className="bar" x="5" y="1" width="10" height="6" rx="2" />
+            <rect className="ghost" x="1" y="9" width="10" height="2" rx="1" />
+          </svg>
+          Baseline
+        </button>
         <button
           type="button"
           className={`crit-toggle${showCritical ? " on" : ""}`}
@@ -444,64 +461,6 @@ export default function App() {
 }
 
 /** Export: a small menu under the button, PNG and PDF of the chart, or the project file. */
-/**
- * Baseline ▾: save today's plan as the baseline (or again, replacing it), show or hide it
- * (grey ghost bars at the baseline dates; see Chart), or forget it.
- */
-function BaselineMenu({ disabled, shown, has, onOpen, onSet, onToggle, onClear }: { disabled: boolean; shown: boolean; has: boolean; onOpen: () => void; onSet: () => void; onToggle: () => void; onClear: () => void }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-  const pick = (fn: () => void) => () => {
-    setOpen(false);
-    fn();
-  };
-  return (
-    <div className="export" ref={root}>
-      <button
-        type="button"
-        className={`baseline-btn${shown && has ? " on" : ""}`}
-        disabled={disabled}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        onClick={() => {
-          if (!open) onOpen();
-          setOpen((v) => !v);
-        }}
-      >
-        Baseline ▾
-      </button>
-      {open && (
-        <div className="export-menu" role="menu" aria-label="Baseline">
-          {has && (
-            <button type="button" role="menuitemcheckbox" aria-checked={shown} onClick={pick(onToggle)}>
-              {shown ? "✓ " : ""}Show baseline<span>grey bars at the baseline dates</span>
-            </button>
-          )}
-          <button type="button" role="menuitem" onClick={pick(onSet)}>
-            {has ? "Set again" : "Set baseline"}<span>{has ? "replace it with today's plan" : "save today's plan to compare against"}</span>
-          </button>
-          {has && (
-            <button type="button" role="menuitem" onClick={pick(onClear)}>
-              Clear baseline<span>forget it (⌘Z brings it back)</span>
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function ExportMenu({ disabled, onPng, onPdf, onFile }: { disabled: boolean; onPng: () => void; onPdf: () => void; onFile: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);

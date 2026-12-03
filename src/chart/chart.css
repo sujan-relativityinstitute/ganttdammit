@@ -571,13 +571,12 @@ body.gd-edge-held .gd-link-zone { display: none; }
 .gd-region.inherited { color: var(--muted); border-style: dashed; }
 .gd-region:hover { border-color: var(--muted); }
 
-/* Baseline ghosts: a thin grey bar along the bottom of each row at its baseline dates
-   (a small diamond for a milestone), under the bars */
+/* Baseline ghosts: a thin grey bar along the bottom of each task's row at its baseline dates
+   (a small diamond for a milestone), under the bars; none for groups */
 .gd-ghost {
   position: absolute; height: 4px; border-radius: 2px; z-index: 1; pointer-events: none;
   background: color-mix(in srgb, var(--muted) 45%, var(--bg));
 }
-.gd-ghost.group { height: 2px; margin-top: 1px; background: color-mix(in srgb, var(--muted) 35%, var(--bg)); }
 .gd-ghost.ms {
   width: 8px; height: 8px; border-radius: 1px; transform: rotate(45deg); background: transparent;
   box-sizing: border-box; border: 2px solid color-mix(in srgb, var(--muted) 55%, var(--bg));

@@ -1,6 +1,6 @@
 # GanttDammit roadmap
 
-A running list of planned features, checked off as they ship. The guiding goal: **a first-draft Gantt at the speed of thought**, with minimal clicks, no popups, and presentation-ready output, for one person building the plan. No collaboration features. Sold as a one-time desktop app (Tauri) at $10.99 per user, mainly from our own website, with the Microsoft Store and maybe the Mac App Store as extra channels (see Pricing and sales below).
+A running list of planned features, checked off as they ship. The guiding goal: **a first-draft Gantt at the speed of thought**, with minimal clicks, no popups, and presentation-ready output, for one person building the plan. Release 1 has no collaboration, cost, resource-planning or enterprise features (those are v2 candidates, below). Sold as a one-time desktop app (Tauri) at $10.99 per user, mainly from our own website, with the Microsoft Store and maybe the Mac App Store as extra channels (see Pricing and sales below).
 
 `[x]` done · `[~]` in progress · `[ ]` planned
 
@@ -70,7 +70,6 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [ ] Group rows show total duration
 - [ ] Bulk shift a multi-selection (e.g. slide a phase two weeks)
 - [ ] Owner initials chip after each bar
-- [ ] Owner workload heatmap: one row per owner and one cell per day, coloured by load, to spot overbooking
 
 ## Output (the presentation half)
 - [ ] **Executive roadmap view** (like Microsoft Project's Roadmap): a one-click, presentation-ready summary of the current project for upper management
@@ -93,7 +92,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 
 ## Planning depth
 - [x] Critical path highlight: toolbar toggle; red outline on critical bars and diamonds, red links; slack on hover; in exports
-- [x] Baselines: Set / Set again / Clear (Baseline ▾), grey ghost bars, variance on hover and in a Variance column; saved with the project; in exports
+- [x] Baselines: toolbar toggle (first click saves today's plan), Set again / Clear in the project menu, grey ghost bars, variance on hover and in a Variance column; saved with the project; in exports
 - [ ] Slipping-task highlight (past end and not done)
 - [ ] Task notes
 
@@ -109,7 +108,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
   - **If we sell on the Mac App Store**, all of this has to work inside Apple's sandbox, which restricts writing files next to one the user opened (lock files, conflict copies, `.bak`): plan for security-scoped bookmarks or a single-package project format from the start.
   - **Atomic saves:** write to a temporary file in the same folder, flush it to disk, then rename it over the original, so a sync that catches a save partway through can't corrupt the project. Keep the previous version as a `.bak` (plus the autosave/backups item above).
 - [ ] Store builds and purchase (Mac App Store, Microsoft Store, Play Store)
-- [ ] **Licensing that works offline** (decided 2026-12-03; build with the desktop app). Direct sales get a **signed license key** (or a `.license` file): who bought it, purchase ID, date, and the major version it covers, signed with our private key. The app carries the public key and checks it locally: **no server contact on activation or at startup**, so locked-down factory and enterprise machines work (paste the key, or bring the file over on a USB stick). Not tied to a machine: one person, all their devices. Major-version upgrades are new keys, checked the same way. Trade-off accepted: a leaked key can't be revoked offline (at $5.99, a support-free app that always starts matters more); a later version could add an optional, never-blocking check when online. Store copies (Mac App Store, Microsoft Store) use the stores' own licensing, which also works offline.
+- [ ] **Licensing that works offline** (decided 2026-12-03; build with the desktop app). Direct sales get a **signed license key** (or a `.license` file): who bought it, purchase ID, date, and the major version it covers, signed with our private key. The app carries the public key and checks it locally: **no server contact on activation or at startup**, so locked-down factory and enterprise machines work (paste the key, or bring the file over on a USB stick). Not tied to a machine: one person, all their devices. Major-version upgrades are new keys, checked the same way. Trade-off accepted: a leaked key can't be revoked offline (at $10.99, a support-free app that always starts matters more); a later version could add an optional, never-blocking check when online. Store copies (Mac App Store, Microsoft Store) use the stores' own licensing, which also works offline.
 
 ### Pricing and sales (decided 2026-12-02; details in PRODUCT/Market Research.md §6c; re-check fees before launch)
 **Price: US $10.99** per user, one-time (raised from $5.99). EU/UK not set yet; suggested **€11.99 / £10.99** (VAT-inclusive). One edition at launch; paid upgrades for major versions about every 2 years.
@@ -132,8 +131,15 @@ Why regions work the way they do, and what to say about them. Pricing changes of
 - **Hourly calendars: not doing.** A niche (MS Project and OmniPlan schedule in hours); day granularity is right for a first-draft planning tool.
 - **Where we're behind (be ready for it):** regions only on groups for now; no people or workload views (by design); no time zones; no built-in country holiday lists yet; no MS Project import or export.
 
+## Later: v2 candidates (~2028, if v1 sells and customers ask)
+Not in release 1. Revisit about two years after launch, if v1 takes off and there's demand. Release 1 avoids choices that would block these (tasks keep stable ids; edits are saved as small change sets, a good base for syncing).
+- [ ] Cost tracking and budgets (per-task cost, rate, totals per group; budget vs. actual)
+- [ ] Resource planning and workload: owner workload heatmap (one row per owner, one cell per day, coloured by load, to spot overbooking), and similar views
+- [ ] Enterprise edition: volume / site licenses, invoices and purchase orders, silent MSI install for IT departments, perhaps sign-in through the company's identity system (SSO), a no-telemetry / no-cloud privacy statement
+- [ ] Live multi-user editing: needs a server, so ongoing costs a one-time price can't fund; likely a paid add-on, or local-network sync without our servers. Decide when v2 is real.
+
 ## Not doing
-- Real-time collaboration, accounts, comments, client portals, notifications
-- Board / calendar / RACI views, cost tracking, procurement
-- Built-in AI generator (maybe later, never required)
+- Accounts, comments, client portals, notifications
+- Board / calendar / RACI views, procurement
+- Built-in AI generator that's required to use the app (an optional one maybe later)
 - Calendars tied to people (resource calendars) and hour-level scheduling: slow to set up and niche; regions cover the real need

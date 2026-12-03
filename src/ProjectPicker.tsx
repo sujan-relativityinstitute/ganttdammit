@@ -23,8 +23,12 @@ export function ProjectPicker(props: {
   onImport?: () => void;
   /** Delete the current project (undefined while a deletion is counting down). */
   onDelete?: () => void;
+  /** The current project's baseline: whether it has one; save today's plan as it again; forget it. */
+  hasBaseline?: boolean;
+  onSetBaseline?: () => void;
+  onClearBaseline?: () => void;
 }) {
-  const { projects, current, onSelect, onRename, onCreate, onCreatingChange, deleted = [], onRestore, onImport, onDelete } = props;
+  const { projects, current, onSelect, onRename, onCreate, onCreatingChange, deleted = [], onRestore, onImport, onDelete, hasBaseline, onSetBaseline, onClearBaseline } = props;
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [value, setValue] = useState(current?.name ?? "");
@@ -179,6 +183,19 @@ export function ProjectPicker(props: {
               <span className="check" />
               Open a project file…
             </li>
+          )}
+          {current && hasBaseline && onSetBaseline && onClearBaseline && (
+            <>
+              <li className="divider" role="separator" />
+              <li role="option" aria-selected={false} className="action" title="Replace the baseline with the plan as it is now" onMouseDown={(e) => e.preventDefault()} onClick={() => { setOpen(false); onSetBaseline(); }}>
+                <span className="check" />
+                Set baseline again
+              </li>
+              <li role="option" aria-selected={false} className="action" title="Forget the baseline (⌘Z brings it back)" onMouseDown={(e) => e.preventDefault()} onClick={() => { setOpen(false); onClearBaseline(); }}>
+                <span className="check" />
+                Clear baseline
+              </li>
+            </>
           )}
           {current && (
             <>

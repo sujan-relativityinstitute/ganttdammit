@@ -344,6 +344,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
   // ---- baseline ghosts: thin grey bars along the bottom of each row (a small diamond for a milestone)
   if (ghosts) {
     rows.forEach((r, i) => {
+      if (r.isSummary) return; // no ghosts for groups (as on screen)
       const bl = baselineOf(p, r.task.id);
       if (!bl) return;
       const y = bodyTop + i * ROW_H + ROW_H - 7;
@@ -358,9 +359,9 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
         ctx.restore();
         return;
       }
-      ctx.fillStyle = mix(ctx, T.muted, T.bg, r.isSummary ? 0.35 : 0.45);
+      ctx.fillStyle = mix(ctx, T.muted, T.bg, 0.45);
       const path = new Path2D();
-      path.roundRect(X(bl.start), r.isSummary ? y + 1 : y, Math.max(3, X(bl.end) - X(bl.start)), r.isSummary ? 2 : 4, r.isSummary ? 1 : 2);
+      path.roundRect(X(bl.start), y, Math.max(3, X(bl.end) - X(bl.start)), 4, 2);
       ctx.fill(path);
     });
   }

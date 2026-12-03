@@ -419,7 +419,12 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .toolbar .crit-toggle.on { border-color: var(--critical); color: var(--critical); font-weight: 600; }
 .toolbar .crit-toggle.on::before { background: var(--critical); opacity: 1; }
-.toolbar .baseline-btn.on { border-color: var(--muted); font-weight: 600; }
+.toolbar .baseline-btn { display: inline-flex; align-items: center; gap: 6px; }
+.baseline-icon .bar { fill: color-mix(in srgb, var(--muted) 55%, var(--bg)); }
+.baseline-icon .ghost { fill: var(--muted); opacity: 0.55; }
+.toolbar .baseline-btn.on { border-color: var(--accent); color: var(--accent); font-weight: 600; } /* blue, as Critical path goes red */
+.toolbar .baseline-btn.on .baseline-icon .bar { fill: var(--accent); }
+.toolbar .baseline-btn.on .baseline-icon .ghost { opacity: 1; }
 .project-menu li.action { color: var(--fg); }
 .project-menu li.danger { color: var(--critical); }
 .project-menu li.danger.disabled { opacity: 0.4; cursor: default; }

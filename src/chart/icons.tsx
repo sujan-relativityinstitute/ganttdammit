@@ -12,6 +12,7 @@ const PATHS = {
       <path d="M8 9.5V14.5" />
     </>
   ),
+  fit: <path d="M1.5 3.5v9M14.5 3.5v9M4 8h8M6.5 5.5 4 8l2.5 2.5M9.5 5.5 12 8l-2.5 2.5" />,
   calendar: <path d="M3 4.5h10v9H3zM3 7.5h10M6 3v3M10 3v3" />,
   columns: <path d="M2.5 3.5h11v9h-11zM6.5 3.5v9M10 3.5v9" />,
   owner: (

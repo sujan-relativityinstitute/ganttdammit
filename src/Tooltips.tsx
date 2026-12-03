@@ -1,9 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 
+/**
+ * When a note wraps, a number stays with its unit ("5 working days", "3 days"), and a date
+ * range's dash with the date after it: their spaces become non-breaking.
+ */
+const NBSP = "\u00a0";
+export const keepTogether = (text: string) =>
+  text
+    .replace(/(\d+) (working )?(days?|weeks?|months?)\b/g, (_m, n, w, u) => [n, ...(w ? ["working"] : []), u].join(NBSP))
+    .replace(/ – /g, `${NBSP}– `);
+
 /** How long the pointer rests on something before its note appears (ms). */
 export const TOOLTIP_DELAY = 400;
-/** How long a note stays before fading out (ms), and the fade itself. */
-export const TOOLTIP_SHOW = 1500;
+/** How long a note stays before fading out (ms): long enough to read, so it grows with the text (2.5s, up to 7s); and the fade itself. */
+export const TOOLTIP_SHOW = 2500;
+const TOOLTIP_PER_CHAR = 45;
+const TOOLTIP_MAX = 7000;
+const showFor = (text: string) => Math.min(TOOLTIP_MAX, TOOLTIP_SHOW + text.length * TOOLTIP_PER_CHAR);
 const TOOLTIP_FADE = 250;
 
 /**
@@ -14,7 +27,7 @@ const TOOLTIP_FADE = 250;
  * the window). Any press, scroll or key hides it.
  */
 export function Tooltips() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number; above: boolean; fading?: boolean } | null>(null);
+  const [tip, setTip] = useState<{ text: string; x: number; y: number; above: boolean; right?: boolean; fading?: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const life = useRef<number[]>([]); // show → fade → gone timers
   const current = useRef<HTMLElement | null>(null);
@@ -47,13 +60,20 @@ export function Tooltips() {
         const text = el.getAttribute("data-tip");
         if (!text || !el.isConnected) return;
         const r = el.getBoundingClientRect();
-        const above = r.bottom + 40 > window.innerHeight;
-        setTip({ text, x: r.left + r.width / 2, y: above ? r.top - 6 : r.bottom + 6, above });
-        // Stay 1.5s, then fade out (it doesn't come back until the pointer moves to something else).
+        if (el.dataset.tipPlace === "right") {
+          // Beside it instead (timeline bars): right of its end and the arrow leaving it, with its
+          // bottom edge at the bar's middle, so it covers neither the next row nor the links.
+          setTip({ text, x: r.right + 26, y: r.top + r.height / 2, above: false, right: true });
+        } else {
+          const above = r.bottom + 40 > window.innerHeight;
+          setTip({ text, x: r.left + r.width / 2, y: above ? r.top - 6 : r.bottom + 6, above });
+        }
+        // Stay long enough to read (showFor), then fade out (it doesn't come back until the pointer moves to something else).
         clearLife();
+        const stay = showFor(text);
         life.current.push(
-          window.setTimeout(() => setTip((t) => (t ? { ...t, fading: true } : t)), TOOLTIP_SHOW),
-          window.setTimeout(() => setTip(null), TOOLTIP_SHOW + TOOLTIP_FADE),
+          window.setTimeout(() => setTip((t) => (t ? { ...t, fading: true } : t)), stay),
+          window.setTimeout(() => setTip(null), stay + TOOLTIP_FADE),
         );
       }, TOOLTIP_DELAY);
     };
@@ -100,11 +120,11 @@ export function Tooltips() {
   return (
     <div
       ref={ref}
-      className={`gd-tooltip${tip.above ? " above" : ""}${tip.fading ? " fading" : ""}`}
+      className={`gd-tooltip${tip.above ? " above" : ""}${tip.right ? " right" : ""}${tip.fading ? " fading" : ""}`}
       role="tooltip"
       style={{ left: tip.x + shift, top: tip.y }}
     >
-      {tip.text}
+      {tip.right ? <span className="gd-tip-body">{keepTogether(tip.text)}</span> : keepTogether(tip.text)}
     </div>
   );
 }

@@ -35,7 +35,7 @@ import {
   type LinkType,
   type Project,
 } from "../model/project";
-import { baselineOf, endVariance, hasBaseline, varianceNote, varianceText } from "../model/baseline";
+import { baselineOf, baselineTakenAt, endVariance, hasBaseline, varianceText } from "../model/baseline";
 import { criticalPath } from "../model/critical";
 import { parseOutline } from "../entry/pasteOutline";
 import { holidayTags } from "./holidayTags";
@@ -78,7 +78,7 @@ import {
 } from "../model/ops";
 import { earliestStart, enforce, pinOverrun, relax } from "../model/schedule";
 import { useProject } from "./useProject";
-import { makeAxis, pxPerDay, scaleRows, timeRange, type ZoomLevel } from "./scale";
+import { DAY_OFF_WIDTH, makeAxis, pxPerDay, scaleRows, timeRange, zoomFor, type ZoomLevel } from "./scale";
 import { Icon } from "./icons";
 import { DatePicker } from "./DatePicker";
 import { COLOR_NAMES, PALETTE, colorVar, taskColors } from "./colors";
@@ -100,6 +100,8 @@ export interface ChartApi {
   hasBaseline(): boolean;
   /** Show a short note at the bottom of the chart (the toolbar's confirmations). */
   note(text: string): void;
+  /** Fit to screen: the zoom that fits the whole plan across the timeline (null if it can't), then scrolls to its start. */
+  fit(): { level: ZoomLevel; value: number } | null;
 }
 
 interface Props {
@@ -130,20 +132,61 @@ interface Props {
   showCritical?: boolean;
   /** Show the baseline (toolbar Baseline menu): grey ghost bars at the baseline dates, variance on hover. */
   showBaseline?: boolean;
-  /** Told whether the project has a baseline, whenever that may have changed. */
-  onBaseline?: (has: boolean) => void;
+  /** Told whether the project has a baseline, and the day it was set, whenever that may have changed. */
+  onBaseline?: (has: boolean, at: Date | null) => void;
+  /** Row height (Preferences → View). App remounts the chart when it changes. */
+  density?: Density;
+  /** "Dates on hover" (Preferences → View, off by default): a bar's dates and length, a group's total. */
+  hoverDates?: boolean;
 }
 
-export const ROW_H = 30;
-export const BAR_H = 22;
+/**
+ * Row density (Preferences → View → Row height): Comfortable or Compact. The sizes below
+ * follow it (live bindings, read by the timeline, the link routing and the export); the CSS
+ * gets the same through variables on .gd-root (densityVars). Set before the chart renders.
+ */
+export type Density = "comfortable" | "compact";
+const DENSITY = {
+  //            row  bar  diamond  pin ring  pin  bracket top / height  holiday name top / height / font
+  comfortable: { row: 30, bar: 22, ms: 15, ring: 14, pin: 10, bTop: 8, bH: 15, holTop: 2, holH: 10, holFont: 9 },
+  compact: { row: 24, bar: 16, ms: 12, ring: 11, pin: 8, bTop: 5, bH: 11, holTop: 1, holH: 9, holFont: 8 },
+};
+export let ROW_H = 30;
+export let BAR_H = 22;
 /** A holiday name's top in a group row (see holidayTags); the bracket sits lower to make room. */
-export const HOL_TAG_TOP = 2;
+export let HOL_TAG_TOP = 2;
+/** A milestone diamond's side, and a group bracket's top (from the bar box's top) and height. */
+export let MS_SIZE = 15;
+export let BRACKET_TOP = 8;
+export let BRACKET_H = 15;
+export let PIN_RING = 14;
+let density: Density = "comfortable";
+export function setDensity(d: Density) {
+  density = d;
+  const v = DENSITY[d];
+  ROW_H = v.row;
+  BAR_H = v.bar;
+  HOL_TAG_TOP = v.holTop;
+  MS_SIZE = v.ms;
+  MS_HALF = (v.ms * Math.SQRT2) / 2;
+  BRACKET_TOP = v.bTop;
+  BRACKET_H = v.bH;
+  PIN_RING = v.ring;
+}
+/** The CSS side of the density. */
+function densityVars(): Record<string, string> {
+  const v = DENSITY[density];
+  return {
+    "--row-h": `${v.row}px`, "--bar-h": `${v.bar}px`, "--ms-size": `${v.ms}px`, "--pin-ring": `${v.ring}px`, "--pin-h": `${v.pin}px`,
+    "--bracket-top": `${v.bTop}px`, "--hol-top": `${v.holTop}px`, "--hol-h": `${v.holH}px`, "--hol-font": `${v.holFont}px`,
+  };
+}
 const HEADER_H = 50; // two header rows
 const HEADER_H3 = 62; // three (with weekday initials)
 const NAME_W = 300; // default name column (with its ⋮ menu); optional columns add to the tasklist's width
 const MIN_COL_W = 48;
-/** Half a milestone diamond's width, corner to corner (a 15px square turned 45°: see .gd-diamond). */
-export const MS_HALF = (15 * Math.SQRT2) / 2;
+/** Half a milestone diamond's width, corner to corner (a square of MS_SIZE turned 45°: see .gd-diamond). */
+export let MS_HALF = (15 * Math.SQRT2) / 2;
 const WIDTHS_KEY = "gd.colwidths";
 type ColWidths = Record<"name" | ColumnId, number>;
 function loadWidths(): ColWidths {
@@ -307,7 +350,8 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, dateFormat = "mdy", onPinch, onError, onReady, onHistory, showCritical = false, showBaseline = false, onBaseline }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, dateFormat = "mdy", onPinch, onError, onReady, onHistory, showCritical = false, showBaseline = false, onBaseline, density: densityProp = "comfortable", hoverDates = false }: Props) {
+  setDensity(densityProp); // sizes for this render (and the export)
   setNewTaskDays(newTaskDays); // module settings read by createTask and History
   setUndoLevels(undoLevels);
   setDateFormat(dateFormat);
@@ -584,7 +628,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   /** The critical path (model/critical.ts), when it's being shown. */
   const crit = useMemo(() => (showCritical && project ? criticalPath(project) : null), [showCritical, project, weekKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const baselineNow = !!project && hasBaseline(project);
-  useEffect(() => onBaseline?.(baselineNow), [baselineNow, onBaseline]);
+  const baselineAt = baselineNow && project ? baselineTakenAt(project)?.getTime() ?? null : null;
+  useEffect(() => onBaseline?.(baselineNow, baselineAt === null ? null : new Date(baselineAt)), [baselineNow, baselineAt, onBaseline]);
   /** Baseline ghosts: a thin grey bar under each task's row at its baseline dates (a small diamond for a milestone); none for groups. */
   const ghostEls = useMemo(() => {
     if (!showBaseline || !project) return null;
@@ -592,13 +637,27 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       if (r.isSummary) return null; // groups: their tasks' ghosts say it (their slip is on hover and in Variance)
       const b = baselineOf(project, r.task.id);
       if (!b) return null;
-      const top = i * ROW_H + ROW_H - 7;
+      // A shadow of the bar at its baseline dates, the light from the top right: a parallelogram whose
+      // bottom edge lines up with the bar's (on time, their bottom corners meet) and whose top leans left.
+      // a low shadow (GHOST_H of the bar's height), dropped below the bar to just short of the row's lower edge
+      const top = i * ROW_H + (ROW_H - 1 - BAR_H) / 2 + ghostDrop(), h = BAR_H * GHOST_H;
+      // whole pixels: the bottom edge lands on the same pixel row whatever the shadow's height
+      const gBottom = Math.round(top + BAR_H), gH = Math.round(h);
       if (!r.isSummary && r.task.duration === 0) {
         const centre = Math.max((xOf(b.start) + xOf(b.end)) / 2, xOf(b.end) - MS_HALF - 1);
-        return <div key={r.task.id} className="gd-ghost ms" style={{ left: centre - 4, top: top - 1 }} />;
+        // the diamond, flattened (MS_GHOST_H) and leaning left, its bottom point right under the diamond's;
+        // open or filled as the milestone is (drawn as a shape, so the points line up exactly)
+        const pts = milestoneShadow(centre, top + BAR_H / 2 + MS_HALF - MS_GHOST_RAISE);
+        const x0 = Math.min(...pts.map((q) => q[0])) - 3, y0 = Math.min(...pts.map((q) => q[1])) - 3;
+        const x1 = Math.max(...pts.map((q) => q[0])) + 3, y1 = Math.max(...pts.map((q) => q[1])) + 3;
+        return (
+          <svg key={r.task.id} className={`gd-ghost-ms${isDone(project, r.task.id) ? "" : " open"}`} style={{ left: x0, top: y0 }} width={x1 - x0} height={y1 - y0} aria-hidden="true">
+            <polygon points={pts.map(([x, y]) => `${x - x0},${y - y0}`).join(" ")} />
+          </svg>
+        );
       }
       const left = xOf(b.start);
-      return <div key={r.task.id} className="gd-ghost" style={{ left, top, width: Math.max(3, xOf(b.end) - left) }} />;
+      return <div key={r.task.id} className="gd-ghost" style={{ left, top: gBottom - gH, height: gH, width: Math.max(4, xOf(b.end) - left) }} />;
     });
   }, [showBaseline, project, rows, xOf]);
   /** Holiday names in group rows (holidayTags.ts); hidden by Preferences → View when switched off. */
@@ -651,13 +710,34 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
 
   // ---- toolbar API + dev handle ---------------------------------------------------
   const target = () => editing?.id ?? selected;
-  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false, note: () => {} });
+  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false, note: () => {}, fit: () => null });
   apiRef.current.setBaseline = () => {
     const had = (() => { const p = proj.current(); return !!p && hasBaseline(p); })();
     act((d) => setBaseline(d));
     toast(`${had ? "Baseline replaced with" : "Baseline saved from"} today's plan · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
   };
   apiRef.current.note = (text) => toast(text);
+  // Fit to screen: the zoom that shows the whole plan across the timeline (App applies it).
+  apiRef.current.fit = () => {
+    const p = proj.current(), el = scrollRef.current;
+    if (!p || !el) return null;
+    const ids = Object.keys(p.tasks);
+    if (!ids.length) return null;
+    let start = spanOf(p, ids[0]).start, end = spanOf(p, ids[0]).end;
+    for (const id of ids) {
+      const s = spanOf(p, id);
+      if (s.start < start) start = s.start;
+      if (s.end > end) end = s.end;
+    }
+    let weight = 0; // days off are narrower
+    for (let d = start; d < end; d = addDays(d, 1)) weight += isNarrowDay(d) ? DAY_OFF_WIDTH : 1;
+    const room = el.clientWidth - listWRef.current - FIT_LEFT - FIT_RIGHT;
+    if (room < 50 || !weight) return null;
+    const z = zoomFor(room / weight);
+    if (z.level === zoomLevel && Math.abs(z.value - zoomValue) < 0.01) el.scrollLeft = Math.max(0, xOf(start) - FIT_LEFT); // already that zoom: just scroll
+    else fitStart.current = start;
+    return z;
+  };
   apiRef.current.clearBaseline = () => {
     act((d) => clearBaseline(d));
     toast(`Baseline cleared · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
@@ -1434,7 +1514,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     scrolledFor.current = projectId;
     const starts = Object.keys(project.tasks).map((id) => spanOf(project, id).start);
     const first = starts.length ? new Date(Math.min(...starts.map((d) => d.getTime()))) : startOfDay(new Date());
-    el.scrollLeft = Math.max(0, xOf(addDays(first, -2)));
+    el.scrollLeft = Math.max(0, xOf(first) - FIT_LEFT); // room left of it for the first bars' names (as Fit to screen)
   }, [project, projectId, xOf]);
 
   // The date kept in place on zoom: under the pointer for a pinch, else mid-view.
@@ -1450,6 +1530,14 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     const day = prev.axis.at(el.scrollLeft + at) + daysBetween(range.start, prev.start); // day index under the anchor
     el.scrollLeft = Math.max(0, axis.xAt(day) - at);
   }, [axis, range.start]);
+  // After Fit to screen re-zooms: the plan's first day at the left (room for its names), the top at the top.
+  const fitStart = useRef<Date | null>(null);
+  useLayoutEffect(() => {
+    const el = scrollRef.current, d = fitStart.current;
+    if (!el || !d) return;
+    fitStart.current = null;
+    el.scrollLeft = Math.max(0, xOf(d) - FIT_LEFT);
+  }, [axis, xOf]);
 
   // Pinch to zoom. Chrome/Edge/Firefox report a trackpad pinch as a wheel
   // event with ctrlKey; Safari sends gesture events with a running scale.
@@ -1597,7 +1685,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   const hoverHot = !!hoverBar && links.some((l) => l.source === hoverBar || l.target === hoverBar);
 
   return (
-    <div className={`gd-root${barDrag ? " dragging-bar" : ""}${linkDrag ? " linking" : ""}`} style={{ ["--row-h" as any]: `${ROW_H}px`, ["--header-h" as any]: `${headerH}px` }}>
+    <div className={`gd-root${barDrag ? " dragging-bar" : ""}${linkDrag ? " linking" : ""}`} style={{ ...(densityVars() as React.CSSProperties), ["--header-h" as any]: `${headerH}px` }}>
     <div className="gd-chart" ref={scrollRef}>
       <div
         className="gd-canvas"
@@ -1953,7 +2041,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                 data-bar-id={t.id}
                 className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}${linkDrag?.target === t.id ? " link-target" : ""}${crit?.critical.has(t.id) ? " critical" : ""}${ms && t.pinned ? ` pinned${pinOverrun(project, t.id) ? " overrun" : ""}` : ""}${barDrag?.id === t.id && barDrag.mode === "resize-l" && edgeHolidays(project, t.id, shownSpan(project, t.id), -1).length ? " name-yields" : ""}`}
                 style={{ left: b.left, top: b.top, width: b.width, height: BAR_H, ...cssColor(t.id) }}
-                data-tip={[ms && t.pinned ? pinNote(project, t.id) : undefined, crit && !isSummary ? slackNote(crit.slack.get(t.id)) : undefined, showBaseline ? varianceNote(endVariance(project, t.id)) : undefined].filter(Boolean).join(" · ") || undefined}
+                data-tip-place="right"
+                data-tip={[hoverDates && !(ms && t.pinned) ? spanNote(project, t.id, isSummary, ms, tlName(t.id)) : undefined, ms && t.pinned ? pinNote(project, t.id) : undefined, crit && !isSummary ? slackNote(crit.slack.get(t.id)) : undefined].filter(Boolean).join(" · ") || undefined}
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
                 onPointerEnter={() => setHoverBar(t.id)}
@@ -2200,7 +2289,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
  */
 /** A group bracket's outline (width `width`, 15px tall): sharp tips on the start and end dates, tapering ends. */
 export function bracketPath(width: number): { d: string; w: number; h: number } {
-  const w = Math.max(width, 24), t = 5, h = 15;
+  const h = BRACKET_H, w = Math.max(width, 24), t = Math.round(h / 3); // thickness scales with the row density
   // Each end is one smooth curve on each side: the outer sweeps from the bar's top down to the tip,
   // the inner starts further in and meets it there, so the thickness tapers steadily to a point.
   const L = Math.min(12, w / 2 - 1); // where the outer curve leaves the bar's top
@@ -2353,6 +2442,44 @@ function edgeScroll(el: HTMLElement, at: { clientX: number; clientY: number }, d
   return el.scrollLeft !== sl || el.scrollTop !== st;
 }
 
+/**
+ * "Dates on hover" (off by default): a bar's dates and length ("Dec 3 – Dec 9 · 5 working days";
+ * a milestone just its date); a group's bracket: "Assembly (CN): 36 working days, Dec 18 – Feb 11".
+ */
+function spanNote(p: Project, id: Id, isSummary: boolean, ms: boolean, name: string): string {
+  const s = spanOf(p, id), last = addDays(s.end, -1);
+  if (ms) return formatDate(last);
+  const n = inTaskRegion(p, id, () => workdaysBetween(s.start, s.end));
+  const days = `${n} working day${n === 1 ? "" : "s"}`;
+  return isSummary ? `${name}: ${days}, ${formatDate(s.start)} – ${formatDate(last)}` : `${formatDate(s.start)} – ${formatDate(last)} · ${days}`;
+}
+
+/** Baseline shadows lean left by this angle (their top edge left of their bottom edge; see .gd-ghost). */
+export const GHOST_SKEW = 20; // degrees
+/**
+ * A milestone's baseline shadow: its diamond (centred on `cx`, bottom point at `bottom`, before
+ * the drop), a little smaller (MS_GHOST_SCALE), flattened to MS_GHOST_H and leaning left about that
+ * bottom point. Shared with the export.
+ */
+const MS_GHOST_SCALE = 0.9; // a little smaller than the diamond
+/** A milestone's shadow sits this much higher than a bar's (its outline would otherwise touch the row's lower edge). */
+export const MS_GHOST_RAISE = 1;
+/** The shadow's outline width: open, just the outline; filled, the same outline filled in, so both are the same size and place. */
+export const MS_GHOST_STROKE = 2.5;
+export function milestoneShadow(cx: number, bottom: number): [number, number][] {
+  const lean = Math.tan((GHOST_SKEW * Math.PI) / 180), h = MS_HALF * MS_GHOST_SCALE, hh = h * MS_GHOST_H, b = bottom;
+  return [[cx, b - 2 * hh], [cx + h, b - hh], [cx, b], [cx - h, b - hh]].map(([x, y]) => [x - (b - y) * lean, y] as [number, number]);
+}
+/** …and are this share of the bar's height, sitting on its bottom edge. */
+export const GHOST_H = 0.75;
+/** A milestone's shadow is flattened to this share of its diamond. */
+const MS_GHOST_H = 0.65;
+/** …dropped below the bar, to half a pixel short of the row's lower edge. */
+export const ghostDrop = () => (ROW_H - 1 - BAR_H) / 2 - 0.5;
+
+/** Fit to screen: room left of the plan's first bar for its name, and a little on the right. */
+const FIT_LEFT = 150, FIT_RIGHT = 40;
+
 /** A pinned milestone's hover note: its date, and any overrun. */
 function pinNote(p: Project, id: Id): string {
   const over = pinOverrun(p, id);
@@ -2397,7 +2524,8 @@ const SIDE_RUN = 4 * LANE_GAP;
  * Start-to-start, finish-to-finish, start-to-finish: they loop out beside the bars; the
  *   loop steps further out until its vertical run is clear.
  * No shared columns: two links' vertical runs that overlap may not be closer than
- *   CHANNEL_GAP, unless they come from the same task (a fork from one point reads fine).
+ *   CHANNEL_GAP, even when they leave the same task: two arrows sharing a column hide the
+ *   shorter one inside the longer (each must read on its own).
  *   Shorter links are routed first, so they keep their natural spots and long ones move.
  *
  * `labelRoom`: targets entered from the side, and how far left of their start the column
@@ -2426,7 +2554,7 @@ export function routeLinks(
         if (o.id === l.source || o.id === l.target) continue;
         if (x > o.left - BAR_MARGIN && x < o.right + BAR_MARGIN && o.bottom > lo && o.top < hi) return false;
       }
-      for (const r of runs) if (r.source !== l.source && Math.abs(r.x - x) < CHANNEL_GAP && r.hi > lo && r.lo < hi) return false;
+      for (const r of runs) if (Math.abs(r.x - x) < CHANNEL_GAP && r.hi > lo && r.lo < hi) return false;
       return true;
     };
     const clearOfNames = (x: number, y0: number, y1: number) => {
@@ -2435,7 +2563,7 @@ export function routeLinks(
     };
     const clearOfLinks = (x: number, y0: number, y1: number) => {
       const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
-      return !runs.some((r) => r.source !== l.source && Math.abs(r.x - x) < CHANNEL_GAP && r.hi > lo && r.lo < hi);
+      return !runs.some((r) => Math.abs(r.x - x) < CHANNEL_GAP && r.hi > lo && r.lo < hi);
     };
     const take = (x: number, y0: number, y1: number, route: Route) => {
       runs.push({ x, lo: Math.min(y0, y1), hi: Math.max(y0, y1), source: l.source });

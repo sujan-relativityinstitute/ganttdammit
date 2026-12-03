@@ -3,7 +3,7 @@ import { addDays, daysBetween, inTaskRegion, isDone, isMilestone, nameWithRegion
 import { formatDate } from "../entry/dateFormat";
 import { BRAND_GAP, WORDMARK_FONT, WORDMARK_WEIGHT, logoUrl, wordmark } from "../brand";
 import { DAY_OFF_WIDTH, makeAxis, scaleRows, type ZoomLevel } from "./scale";
-import { BAR_H, HOL_TAG_TOP, MS_HALF, ROW_H, bracketPath, routeLinks, type Box } from "./Chart";
+import { BAR_H, BRACKET_TOP, GHOST_H, GHOST_SKEW, HOL_TAG_TOP, MS_GHOST_RAISE, ghostDrop, milestoneShadow, MS_HALF, MS_SIZE, PIN_RING, ROW_H, bracketPath, routeLinks, type Box } from "./Chart";
 import { holidayTags } from "./holidayTags";
 import { criticalPath } from "../model/critical";
 import { pinOverrun } from "../model/schedule";
@@ -317,9 +317,10 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
   // ---- holiday names in group rows: centred over the holiday, between round-cornered brackets --
   if (holNames) {
     const line = mix(ctx, T.muted, T.bg, 0.3), ink = mix(ctx, T.muted, T.bg, 0.5); // as .gd-hol-tag
-    ctx.font = `400 9px ${font}`;
+    const holH = ROW_H < 30 ? 8 : 9; // the holiday name's height and type follow the row density
+    ctx.font = `400 ${holH}px ${font}`;
     for (const h of holidayTags(p, rows, input.calendar)) {
-      const x0 = Math.round(X(h.start)) + 0.5, x1 = Math.round(X(h.end)) - 0.5, y0 = bodyTop + h.row * ROW_H + HOL_TAG_TOP + 0.5, y1 = y0 + 9;
+      const x0 = Math.round(X(h.start)) + 0.5, x1 = Math.round(X(h.end)) - 0.5, y0 = bodyTop + h.row * ROW_H + HOL_TAG_TOP + 0.5, y1 = y0 + holH;
       if (x1 - x0 < 6) continue;
       ctx.strokeStyle = line;
       ctx.lineWidth = 1;
@@ -337,33 +338,70 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
       let text = h.name;
       while (text.length > 1 && ctx.measureText(text).width > x1 - x0 - 10) text = text.slice(0, -2) + "…";
       ctx.fillStyle = ink;
-      ctx.fillText(text, (x0 + x1 - ctx.measureText(text).width) / 2, y0 + 7.5);
+      ctx.fillText(text, (x0 + x1 - ctx.measureText(text).width) / 2, y0 + holH - 1.5);
     }
   }
 
-  // ---- baseline ghosts: thin grey bars along the bottom of each row (a small diamond for a milestone)
+  const rounded = (x: number, y: number, w: number, h: number, r: number) => {
+    const path = new Path2D();
+    path.roundRect(x, y, w, h, Math.min(r, w / 2));
+    return path;
+  };
+
+  // ---- baseline ghosts: soft shadows of the bars at their baseline dates, down and a little left
+  //      (the light from the front-top-right), as on screen
   if (ghosts) {
+    // parallelograms leaning left (top edge left of the bottom edge), bottoms on the bars' bottoms, as on screen
+    const lean = Math.tan((GHOST_SKEW * Math.PI) / 180);
+    ctx.save();
+    ctx.filter = "blur(1px)";
+    ctx.fillStyle = T.fg;
+    ctx.globalAlpha = 0.34;
     rows.forEach((r, i) => {
       if (r.isSummary) return; // no ghosts for groups (as on screen)
       const bl = baselineOf(p, r.task.id);
       if (!bl) return;
-      const y = bodyTop + i * ROW_H + ROW_H - 7;
-      if (!r.isSummary && r.task.duration === 0) {
+      const bottom = bodyTop + i * ROW_H + (ROW_H - 1 - BAR_H) / 2 + BAR_H + ghostDrop(), top = bottom - BAR_H * GHOST_H; // low, dropped just short of the row's lower edge
+      const sk = (x: number, y: number): [number, number] => [x - (bottom - y) * lean, y]; // lean about the bottom edge
+      let pts: [number, number][];
+      if (r.task.duration === 0) {
+        // the diamond flattened and leaning left, its bottom point right under the diamond's (as on screen)
         const cx = Math.max((X(bl.start) + X(bl.end)) / 2, X(bl.end) - MS_HALF - 1);
-        ctx.save();
-        ctx.translate(cx, y + 3);
-        ctx.rotate(Math.PI / 4);
-        ctx.strokeStyle = mix(ctx, T.muted, T.bg, 0.55);
-        ctx.lineWidth = 2;
-        ctx.strokeRect(-3, -3, 6, 6);
-        ctx.restore();
-        return;
+        pts = milestoneShadow(cx, bottom - (BAR_H - 2 * MS_HALF) / 2 - MS_GHOST_RAISE);
+      } else {
+        const x0 = X(bl.start), x1 = x0 + Math.max(4, X(bl.end) - x0);
+        pts = [sk(x0, top), sk(x1, top), [x1, bottom], [x0, bottom]];
       }
-      ctx.fillStyle = mix(ctx, T.muted, T.bg, 0.45);
-      const path = new Path2D();
-      path.roundRect(X(bl.start), y, Math.max(3, X(bl.end) - X(bl.start)), 4, 2);
-      ctx.fill(path);
+      ctx.beginPath();
+      if (r.task.duration === 0) {
+        pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.closePath();
+      } else {
+        // a bar's shadow: the parallelogram with rounded corners (5px, as on screen)
+        const n = pts.length, mid = (a: [number, number], b: [number, number]): [number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        const start = mid(pts[n - 1], pts[0]);
+        ctx.moveTo(start[0], start[1]);
+        for (let k = 0; k < n; k++) ctx.arcTo(pts[k][0], pts[k][1], pts[(k + 1) % n][0], pts[(k + 1) % n][1], 5);
+        ctx.closePath();
+      }
+      if (r.task.duration === 0) {
+        // a milestone's: the outline (open), or the same outline filled in (done), as on screen. Drawn
+        // opaque in the shadow's shade, so where fill and outline overlap it doesn't darken.
+        ctx.save();
+        ctx.globalAlpha = 1;
+        const shade = mix(ctx, T.fg, T.bg, 0.34);
+        ctx.strokeStyle = shade;
+        ctx.lineWidth = 2.5;
+        ctx.lineJoin = "round";
+        if (isDone(p, r.task.id)) {
+          ctx.fillStyle = shade;
+          ctx.fill();
+        }
+        ctx.stroke();
+        ctx.restore();
+      } else ctx.fill();
     });
+    ctx.restore();
   }
 
   // ---- links (under the bars), routed by the timeline's rules ------------------------------
@@ -411,11 +449,6 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
   drawLinks(false);
 
   // ---- bars --------------------------------------------------------------------------------
-  const rounded = (x: number, y: number, w: number, h: number, r: number) => {
-    const path = new Path2D();
-    path.roundRect(x, y, w, h, Math.min(r, w / 2));
-    return path;
-  };
   for (const r of rows) {
     const id = r.task.id;
     const b = box(id);
@@ -425,7 +458,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
       const { d, w } = bracketPath(b.width);
       const done = rollupProgress(p, id);
       ctx.save();
-      ctx.translate(b.left, b.top + 8 + GROUP_DROP);
+      ctx.translate(b.left, b.top + BRACKET_TOP + GROUP_DROP);
       const path = new Path2D(d);
       ctx.fillStyle = T.bracket;
       ctx.fill(path);
@@ -441,14 +474,14 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
       const rowBottom = bodyTop + (index.get(id)! + 1) * ROW_H - 1;
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.moveTo(cx - 1.5, cy + 6);
-      ctx.lineTo(cx + 1.5, cy + 6);
+      ctx.moveTo(cx - 1.5, cy + PIN_RING / 2 - 1);
+      ctx.lineTo(cx + 1.5, cy + PIN_RING / 2 - 1);
       ctx.lineTo(cx + 0.5, rowBottom);
       ctx.lineTo(cx - 0.5, rowBottom);
       ctx.closePath();
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(cx, cy, isDone(p, id) ? 7 : 5.5, 0, Math.PI * 2);
+      ctx.arc(cx, cy, isDone(p, id) ? PIN_RING / 2 : PIN_RING / 2 - 1.5, 0, Math.PI * 2);
       if (isDone(p, id)) ctx.fill();
       else {
         ctx.fillStyle = T.bg;
@@ -464,11 +497,11 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
       ctx.rotate(Math.PI / 4);
       if (isDone(p, id)) {
         ctx.fillStyle = c;
-        ctx.fill(rounded(-7.5, -7.5, 15, 15, 2));
+        ctx.fill(rounded(-MS_SIZE / 2, -MS_SIZE / 2, MS_SIZE, MS_SIZE, 2));
       } else {
         ctx.strokeStyle = c;
         ctx.lineWidth = 3;
-        ctx.stroke(rounded(-6, -6, 12, 12, 1.5)); // a 3px outline, 15px across
+        ctx.stroke(rounded(-MS_SIZE / 2 + 1.5, -MS_SIZE / 2 + 1.5, MS_SIZE - 3, MS_SIZE - 3, 1.5)); // a 3px outline, MS_SIZE across
       }
       ctx.restore();
     } else {
@@ -506,7 +539,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
         ctx.save();
         ctx.translate(b.left + b.width / 2, b.mid);
         ctx.rotate(Math.PI / 4);
-        ctx.stroke(rounded(-10.5, -10.5, 21, 21, 3));
+        ctx.stroke(rounded(-MS_SIZE / 2 - 3, -MS_SIZE / 2 - 3, MS_SIZE + 6, MS_SIZE + 6, 3));
         ctx.restore();
       } else ctx.stroke(rounded(b.left - 1.5, b.top - 1.5, b.width + 3, BAR_H + 3, 7.5));
     }

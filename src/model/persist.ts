@@ -44,7 +44,7 @@ export function projectFromRows(tasks: TaskRow[], links: LinkRow[]): Project {
       owner: r.owner ?? null,
       color: r.color ?? null,
       region: r.region ?? null,
-      baseline: r.baseline_start && r.baseline_end ? { start: fromRowDate(r.baseline_start), end: fromRowDate(r.baseline_end) } : null,
+      baseline: r.baseline_start && r.baseline_end ? { start: fromRowDate(r.baseline_start), end: fromRowDate(r.baseline_end), ...(r.baseline_at ? { at: fromRowDate(r.baseline_at) } : {}) } : null,
       pinned: !!r.pinned,
     };
   }
@@ -84,6 +84,7 @@ function taskToRow(p: Project, t: Task, projectId: string): TaskInput {
     region: t.region,
     baseline_start: t.baseline ? toRowDate(t.baseline.start) : null,
     baseline_end: t.baseline ? toRowDate(t.baseline.end) : null,
+    baseline_at: t.baseline?.at ? toRowDate(t.baseline.at) : null,
     pinned: t.pinned,
   };
 }

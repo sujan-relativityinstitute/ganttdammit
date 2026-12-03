@@ -295,7 +295,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 /* Every task's name sits just left of its bar (or bracket): small, grey, right-aligned,
    with a done checkbox to its left that shows on hover (or stays, ticked). */
 .gd-bar-text {
-  position: absolute; right: 100%; top: 0; height: 22px; /* = BAR_H */
+  position: absolute; right: 100%; top: 0; height: var(--bar-h, 22px); /* = BAR_H */
   display: flex; align-items: center; gap: 6px; padding-left: 4px;
   margin-right: 19px; /* clear of the start link circle */
   font-size: 11px; font-weight: 400; color: var(--task-label); white-space: nowrap; cursor: default;
@@ -330,15 +330,15 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
    leaving room above for holiday names (.gd-hol-tag) */
 .gd-bar.summary .gd-bar-text { font-weight: 700; top: 3px; }
 .gd-bracket {
-  position: absolute; left: 0; top: 11px; overflow: visible; pointer-events: none; /* top bar 3px below the box's middle */
+  position: absolute; left: 0; top: calc(var(--bracket-top, 8px) + 3px); overflow: visible; pointer-events: none; /* top bar 3px below the box's middle */
 }
 /* A holiday's name in a group row, centred over its days between square brackets with
    rounded corners (::before / ::after), in a light grey. */
 .gd-hol-tag {
   --hb: color-mix(in srgb, var(--muted) 30%, var(--bg));
-  position: absolute; height: 10px; box-sizing: border-box; z-index: 1; pointer-events: none;
+  position: absolute; height: var(--hol-h, 10px); box-sizing: border-box; z-index: 1; pointer-events: none;
   display: flex; align-items: center; justify-content: center; padding: 0 5px; overflow: hidden;
-  font-size: 9px; line-height: 10px; color: color-mix(in srgb, var(--muted) 50%, var(--bg)); white-space: nowrap;
+  font-size: var(--hol-font, 9px); line-height: var(--hol-h, 10px); color: color-mix(in srgb, var(--muted) 50%, var(--bg)); white-space: nowrap;
 }
 .gd-hol-tag::before, .gd-hol-tag::after {
   content: ""; position: absolute; top: 0; bottom: 0; width: 4px; box-sizing: border-box;
@@ -349,7 +349,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 /* Preferences → View: holiday names off: none shown, and group brackets back up in the middle */
 .app.no-holnames .gd-hol-tag { display: none; }
 .app.no-holnames .gd-bar.summary .gd-bar-text { top: 0; }
-.app.no-holnames .gd-bracket { top: 8px; }
+.app.no-holnames .gd-bracket { top: var(--bracket-top, 8px); }
 .gd-hol-tag span { overflow: hidden; text-overflow: ellipsis; }
 /* a cut-off holiday name's full name, flashed above it (below, in the first row) and fading out */
 .gd-hol-tip {
@@ -371,7 +371,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-bar.summary.selected { box-shadow: none; }
 .gd-bar.summary.selected .gd-bracket path { fill: var(--bracket-selected); }
 .gd-flash {
-  position: absolute; top: 0; line-height: 22px; /* = BAR_H */
+  position: absolute; top: 0; line-height: var(--bar-h, 22px); /* = BAR_H */
   font-size: 11px; font-weight: 600; color: #fff; white-space: nowrap; pointer-events: none;
   text-shadow: 0 0 2px rgba(0, 0, 0, 0.35);
   animation: gd-flash 1.5s linear forwards; /* one flash: shown, then fading out at the end */
@@ -384,7 +384,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 @keyframes gd-flash { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 .gd-bar.milestone { background: transparent; overflow: visible; }
 .gd-diamond {
-  position: absolute; left: 50%; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px;
+  position: absolute; left: 50%; top: 50%; width: var(--ms-size, 15px); height: var(--ms-size, 15px); margin: calc(var(--ms-size, 15px) / -2) 0 0 calc(var(--ms-size, 15px) / -2);
   /* open (a thick outline) until it's done, then filled in */
   box-sizing: border-box; border: 3px solid var(--c, var(--milestone)); background: transparent;
   border-radius: 2px; transform: rotate(45deg); pointer-events: none;
@@ -392,10 +392,10 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-diamond.done { background: var(--c, var(--milestone)); }
 /* A pinned milestone: an open circle (filled when done) with a pin down to the bottom of its
    row, like a thumbtack holding it to its date. Red when the work before it runs past it. */
-.gd-bar.milestone.pinned .gd-diamond { width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; transform: none; }
+.gd-bar.milestone.pinned .gd-diamond { width: var(--pin-ring, 14px); height: var(--pin-ring, 14px); margin: calc(var(--pin-ring, 14px) / -2) 0 0 calc(var(--pin-ring, 14px) / -2); border-radius: 50%; transform: none; }
 .gd-bar.milestone.pinned .gd-diamond::after {
-  /* from just inside the circle's rim to the bottom of the row (the circle's centre is 14.5px down a 30px row) */
-  content: ""; position: absolute; left: 50%; top: calc(100% - 1px); width: 3px; height: 10px; margin-left: -1.5px;
+  /* from just inside the circle's rim to the bottom of the row (--pin-h follows the row density) */
+  content: ""; position: absolute; left: 50%; top: calc(100% - 1px); width: 3px; height: var(--pin-h, 10px); margin-left: -1.5px;
   background: var(--c, var(--milestone)); clip-path: polygon(0 0, 100% 0, 65% 100%, 35% 100%); /* tapering to a fine point */
 }
 .gd-bar.milestone.pinned.overrun .gd-diamond { border-color: var(--critical); }
@@ -574,10 +574,17 @@ body.gd-edge-held .gd-link-zone { display: none; }
 /* Baseline ghosts: a thin grey bar along the bottom of each task's row at its baseline dates
    (a small diamond for a milestone), under the bars; none for groups */
 .gd-ghost {
-  position: absolute; height: 4px; border-radius: 2px; z-index: 1; pointer-events: none;
-  background: color-mix(in srgb, var(--muted) 45%, var(--bg));
+  /* a soft shadow at the baseline dates, lit from the top right: a parallelogram leaning left, its
+     bottom edge on the bar's bottom edge (skewed about its bottom; GHOST_SKEW in Chart) */
+  position: absolute; border-radius: 5px; z-index: 1; pointer-events: none; /* height and top: Chart (GHOST_H of the bar) */
+  background: color-mix(in srgb, var(--fg) 34%, transparent); filter: blur(1px);
+  transform: skewX(20deg); transform-origin: 50% 100%;
 }
-.gd-ghost.ms {
-  width: 8px; height: 8px; border-radius: 1px; transform: rotate(45deg); background: transparent;
-  box-sizing: border-box; border: 2px solid color-mix(in srgb, var(--muted) 55%, var(--bg));
-}
+/* a milestone's: its diamond, flattened to the same low height on its bottom point, leaning left */
+/* a milestone's: its diamond flattened and leaning left (drawn in Chart, milestoneShadow); open
+   (its outline) while the milestone is open, filled once it's done */
+.gd-ghost-ms { position: absolute; z-index: 1; pointer-events: none; overflow: visible; filter: blur(0.8px); }
+/* filled = the open outline filled in (one shape, so the same size and place); the shade is the
+   polygon's opacity, so where fill and outline overlap it doesn't darken */
+.gd-ghost-ms polygon { fill: var(--fg); stroke: var(--fg); stroke-width: 2.5; stroke-linejoin: round; opacity: 0.34; }
+.gd-ghost-ms.open polygon { fill: none; }

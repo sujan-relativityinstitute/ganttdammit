@@ -684,14 +684,16 @@ export function addOutline(d: Draft, rows: OutlineRow[], afterId: Id | null, tod
 // ---- baseline ---------------------------------------------------------------------------
 
 /** "Set baseline": every plain task's dates as they are now become the baseline (replacing any before). */
-export function setBaseline(d: Draft) {
+export function setBaseline(d: Draft, today: Date = new Date()) {
+  const at = startOfDay(today);
   for (const t of Object.values(d.tasks)) {
     if (hasChildren(d.project, t.id)) {
       if (t.baseline) d.updateTask(t.id, { baseline: null });
       continue;
     }
     const s = spanOf(d.project, t.id);
-    if (t.baseline?.start.getTime() !== s.start.getTime() || t.baseline?.end.getTime() !== s.end.getTime()) d.updateTask(t.id, { baseline: { start: s.start, end: s.end } });
+    if (t.baseline?.start.getTime() !== s.start.getTime() || t.baseline?.end.getTime() !== s.end.getTime() || t.baseline?.at?.getTime() !== at.getTime())
+      d.updateTask(t.id, { baseline: { start: s.start, end: s.end, at } });
   }
 }
 

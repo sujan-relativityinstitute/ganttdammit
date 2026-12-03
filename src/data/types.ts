@@ -38,6 +38,8 @@ export interface TaskRow {
   /** The baseline's start and (exclusive) end, same date format; null when not in the baseline. */
   baseline_start?: string | null;
   baseline_end?: string | null;
+  /** The day the baseline was set (same date format). */
+  baseline_at?: string | null;
   /** A pinned milestone (1) holds its date. */
   pinned?: boolean | number | null;
   created_at: string;

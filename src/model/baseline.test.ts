@@ -25,6 +25,7 @@ describe("baseline", () => {
     const p1 = edit(p0, (d) => setBaseline(d)).project;
     expect(hasBaseline(p1)).toBe(true);
     expect(baselineOf(p1, a)).toEqual({ start: D(3, 1), end: D(3, 4) });
+    expect(p1.tasks[a].baseline?.at).toBeInstanceOf(Date); // the day it was set
     expect(endVariance(p1, a)).toBe(0);
     const p2 = edit(p1, (d) => moveDates(d, a, D(3, 5))).project; // 4 days later
     expect(endVariance(p2, a)).toBe(4);

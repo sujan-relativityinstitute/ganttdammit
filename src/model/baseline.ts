@@ -7,6 +7,13 @@ import { inTaskRegion, leavesOf, spanOf, type Id, type Project } from "./project
 
 export const hasBaseline = (p: Project) => Object.values(p.tasks).some((t) => t.baseline);
 
+/** The day the baseline was set (the latest, if tasks differ), or null if unknown or there's none. */
+export function baselineTakenAt(p: Project): Date | null {
+  let at: Date | null = null;
+  for (const t of Object.values(p.tasks)) if (t.baseline?.at && (!at || t.baseline.at > at)) at = t.baseline.at;
+  return at;
+}
+
 /** The baseline span (end exclusive) of a task or group, or null if none of it was in the baseline. */
 export function baselineOf(p: Project, id: Id): { start: Date; end: Date } | null {
   let start: Date | null = null, end: Date | null = null;

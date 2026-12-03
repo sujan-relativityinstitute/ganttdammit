@@ -40,6 +40,18 @@ export function zoomBy(level: ZoomLevel, value: number, factor: number): { level
   return { level: ORDER[i], value: Math.max(0, Math.min(100, v)) };
 }
 
+/**
+ * The scale and slider position that give about `ppd` pixels per day (Fit to screen):
+ * Day if it can, else Week, else Month, clamped to the slider's ends.
+ */
+export function zoomFor(ppd: number): { level: ZoomLevel; value: number } {
+  for (const level of ["day", "week", "month"] as ZoomLevel[]) {
+    const v = valueFor(level, ppd);
+    if (v >= 0) return { level, value: Math.min(100, v) };
+  }
+  return { level: "month", value: 0 };
+}
+
 const startOfWeek = (d: Date) => addDays(startOfDay(d), -((d.getDay() + 6) % 7)); // Monday
 const startOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
 

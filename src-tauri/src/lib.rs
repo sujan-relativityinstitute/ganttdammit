@@ -55,6 +55,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/0008_baseline_pinned.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 9,
+            description: "tasks.baseline_at",
+            sql: include_str!("../migrations/0009_baseline_at.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

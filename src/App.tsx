@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { formatShort } from "./entry/dateFormat";
 import { openStore, type Project, type ProjectStore } from "./data";
 import { openBundleFromFile, saveBlobToFile, saveBundleToFile } from "./data/files";
 import { Chart, type ChartApi, type ZoomLevel } from "./chart/Chart";
@@ -111,6 +112,21 @@ export default function App() {
   useTheme(themePref);
   const [view, setView] = useState(loadView);
   const [naming, setNaming] = useState(false); // a new project's name is being typed
+  // Row height (Preferences → View), remembered in this browser.
+  const [density, setDensityPref] = useState<"comfortable" | "compact">(() => {
+    try {
+      return localStorage.getItem("gd.density") === "compact" ? "compact" : "comfortable";
+    } catch {
+      return "comfortable";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("gd.density", density);
+    } catch {
+      /* not remembered */
+    }
+  }, [density]);
   // The baseline (Baseline ▾): shown or not (remembered), and whether this project has one.
   const [showBaseline, setShowBaseline] = useState(() => {
     try {
@@ -127,6 +143,11 @@ export default function App() {
     }
   }, [showBaseline]);
   const [hasBase, setHasBase] = useState(false);
+  const [baseAt, setBaseAt] = useState<Date | null>(null); // the day the baseline was set
+  const onBaselineInfo = useCallback((has: boolean, at: Date | null) => {
+    setHasBase(has);
+    setBaseAt(at);
+  }, []);
   // The critical path highlight (toolbar toggle), remembered in this browser.
   const [showCritical, setShowCritical] = useState(() => {
     try {
@@ -364,6 +385,7 @@ export default function App() {
         <span className="sep" />
         {/* Baseline: a toggle like Critical path. With no baseline yet, the first click saves today's
             plan as one (and shows it); Set again / Clear are in the project ▾ menu. */}
+        <span className={`baseline-split${showBaseline && hasBase ? " on with-reset" : ""}`}>
         <button
           type="button"
           className={`baseline-btn${showBaseline && hasBase ? " on" : ""}`}
@@ -383,8 +405,28 @@ export default function App() {
             <rect className="bar" x="5" y="1" width="10" height="6" rx="2" />
             <rect className="ghost" x="1" y="9" width="10" height="2" rx="1" />
           </svg>
-          Baseline
+          Baseline{showBaseline && hasBase && baseAt ? <span className="baseline-date"> · {formatShort(baseAt)}</span> : null}
         </button>
+        {/* While it's shown: reset it to the plan as it is now, built into the button's right end
+            like the project field's ▾ (Clear is in the project ▾ menu). */}
+        {showBaseline && hasBase && (
+          <button
+            type="button"
+            className="baseline-reset"
+            title="Reset the baseline to today's plan"
+            aria-label="Reset baseline"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              chartApi?.setBaseline();
+              setShowBaseline(true);
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.3M3 2.5v3h3" />
+            </svg>
+          </button>
+        )}
+        </span>
         <button
           type="button"
           className={`crit-toggle${showCritical ? " on" : ""}`}
@@ -396,6 +438,21 @@ export default function App() {
         </button>
         <span className="spacer" />
         {/* the scale, used all the time, nearer the work; Settings in the corner */}
+        <button
+          className="icon-btn fit-btn"
+          title="Fit the whole plan on screen"
+          aria-label="Fit to screen"
+          disabled={!current || !chartApi}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            const z = chartApi?.fit();
+            if (!z) return;
+            setZoom(z.level);
+            setZoomValue(z.value);
+          }}
+        >
+          <Icon name="fit" />
+        </button>
         <div className="zoom-control">
           <div className="zoom" role="group" aria-label="Timeline scale">
             {(["day", "week", "month"] as const).map((z) => (
@@ -416,7 +473,7 @@ export default function App() {
             onChange={(e) => setZoomValue(Number(e.target.value))}
           />
         </div>
-        <Preferences calendar={calendar} onCalendar={setCalendar} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} dateFormat={dateFormat} onDateFormat={setDateFormat} theme={themePref} onTheme={setThemePref} />
+        <Preferences calendar={calendar} onCalendar={setCalendar} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} dateFormat={dateFormat} onDateFormat={setDateFormat} theme={themePref} onTheme={setThemePref} density={density} onDensity={setDensityPref} />
       </header>
 
       {error && (
@@ -448,12 +505,14 @@ export default function App() {
         )}
         {store && currentId && calendar ? (
           <Chart
-            key={currentId}
+            key={`${currentId}-${density}`}
             store={store}
             projectId={currentId}
             showCritical={showCritical}
             showBaseline={showBaseline}
-            onBaseline={setHasBase}
+            onBaseline={onBaselineInfo}
+            density={density}
+            hoverDates={view.hoverDates}
             zoomLevel={zoom}
             zoomValue={zoomValue}
             onPinch={onPinch}
@@ -501,11 +560,7 @@ function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile }: { disabled: bool
       </button>
       {open && (
         <div className="export-menu" role="menu" aria-label="Export">
-          {/* the whole project first (the only export that can come back in), then pictures of it */}
-          <button type="button" role="menuitem" onClick={pick(onFile)}>
-            Project file<span>.gantt.json, to import later</span>
-          </button>
-          <hr role="separator" />
+          {/* most used first: pictures of the plan, then the project file (the only export that can come back in) */}
           <button type="button" role="menuitem" onClick={pick(onCopy)}>
             Copy image<span>to paste into a slide, an email or a chat</span>
           </button>
@@ -514,6 +569,10 @@ function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile }: { disabled: bool
           </button>
           <button type="button" role="menuitem" onClick={pick(onPdf)}>
             PDF<span>to send or print</span>
+          </button>
+          <hr role="separator" />
+          <button type="button" role="menuitem" onClick={pick(onFile)}>
+            Project file<span>.gantt.json, to import later</span>
           </button>
         </div>
       )}

@@ -17,24 +17,27 @@ const COG = (() => {
 })();
 const DAYS: [number, string][] = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [0, "Sun"]];
 
-/** View switches, each on by default and remembered in this browser. */
-export type ViewOption = "gridlines" | "fadeDaysOff" | "ownerPills" | "holidayNames";
-const VIEW_KEYS: Record<ViewOption, string> = { gridlines: "gd.gridlines", fadeDaysOff: "gd.fadeDaysOff", ownerPills: "gd.ownerPills", holidayNames: "gd.holidayNames" };
+/** View switches, remembered in this browser; on by default except those in OFF_BY_DEFAULT. */
+export type ViewOption = "gridlines" | "fadeDaysOff" | "ownerPills" | "holidayNames" | "hoverDates";
+const VIEW_KEYS: Record<ViewOption, string> = { gridlines: "gd.gridlines", fadeDaysOff: "gd.fadeDaysOff", ownerPills: "gd.ownerPills", holidayNames: "gd.holidayNames", hoverDates: "gd.hoverDates" };
+const OFF_BY_DEFAULT = new Set<ViewOption>(["hoverDates"]);
 export function loadView(): Record<ViewOption, boolean> {
   const on = (k: ViewOption) => {
     try {
-      return localStorage.getItem(VIEW_KEYS[k]) !== "off";
+      const v = localStorage.getItem(VIEW_KEYS[k]);
+      return OFF_BY_DEFAULT.has(k) ? v === "on" : v !== "off";
     } catch {
-      return true;
+      return !OFF_BY_DEFAULT.has(k);
     }
   };
-  return { gridlines: on("gridlines"), fadeDaysOff: on("fadeDaysOff"), ownerPills: on("ownerPills"), holidayNames: on("holidayNames") };
+  return { gridlines: on("gridlines"), fadeDaysOff: on("fadeDaysOff"), ownerPills: on("ownerPills"), holidayNames: on("holidayNames"), hoverDates: on("hoverDates") };
 }
 const VIEW_ROWS: { id: ViewOption; title: string; note: string }[] = [
   { id: "gridlines", title: "Gridlines", note: "Day and row lines, day-off shading" },
   { id: "fadeDaysOff", title: "Lighter bars on days off", note: "Over weekends and holidays" },
   { id: "ownerPills", title: "Owner's name in tasklist", note: "Beside each task name" },
   { id: "holidayNames", title: "Holiday names on the timeline", note: "Over the holiday, in its groups' rows" },
+  { id: "hoverDates", title: "Dates on hover", note: "A bar's dates and length; a group's total" },
 ];
 
 const STEP_KEY = "gd.progressStep";
@@ -116,6 +119,9 @@ export function Preferences(props: {
   view: Record<ViewOption, boolean>;
   theme: ThemePref;
   onTheme: (t: ThemePref) => void;
+  /** Row height: Comfortable or Compact (more rows on screen). */
+  density: "comfortable" | "compact";
+  onDensity: (d: "comfortable" | "compact") => void;
   onView: (v: Record<ViewOption, boolean>) => void;
   progressStep: number;
   onProgressStep: (n: number) => void;
@@ -128,7 +134,7 @@ export function Preferences(props: {
   dateFormat: DateFormatId;
   onDateFormat: (f: DateFormatId) => void;
 }) {
-  const { calendar, onCalendar, view, onView, progressStep, onProgressStep, insertKey, onInsertKey, newTaskDays, onNewTaskDays, undoLevels, onUndoLevels, dateFormat, onDateFormat, theme, onTheme } = props;
+  const { calendar, onCalendar, view, onView, progressStep, onProgressStep, insertKey, onInsertKey, newTaskDays, onNewTaskDays, undoLevels, onUndoLevels, dateFormat, onDateFormat, theme, onTheme, density, onDensity } = props;
   const [open, setOpen] = useState(false);
   const [cat, setCat] = useState<Category>("general");
   const root = useRef<HTMLDivElement>(null);
@@ -484,6 +490,19 @@ export function Preferences(props: {
                         }}
                       >
                         {t[0].toUpperCase() + t.slice(1)}
+                      </button>
+                    ))}
+                  </span>
+                </div>
+                <div className="prefs-row">
+                  <span>
+                    <span className="prefs-row-title">Row height</span>
+                    <span className="prefs-row-note">Compact fits more tasks on screen</span>
+                  </span>
+                  <span className="prefs-seg" role="radiogroup" aria-label="Row height">
+                    {(["comfortable", "compact"] as const).map((d) => (
+                      <button key={d} type="button" role="radio" aria-checked={density === d} className={density === d ? "on" : ""} onClick={() => onDensity(d)}>
+                        {d[0].toUpperCase() + d.slice(1)}
                       </button>
                     ))}
                   </span>

@@ -42,6 +42,7 @@
   --weekend: #f8f9fb;
   --today: #ee6232; /* sunset orange, like the logo: today's chip and column */
   --critical: #d92d43; /* the critical path: an outline round critical bars, and their links */
+  --tip-bg: #d9e6fc; --tip-border: #8fb0ec; --tip-fg: #1f2a3a; /* hover notes: light blue, a darker blue edge */
   --sunset-a: #ff8a3d; /* the logo's gradient: chosen Day/Week/Month, the zoom slider's filled part */
   --sunset-b: #e8384f;
   --sel: #eaf1ff;
@@ -94,7 +95,9 @@
     --weekend: #131920;
     --today: #f2733f;
   --critical: #ff5a6e;
+  --tip-bg: #1d2c46; --tip-border: #3d5f96; --tip-fg: #e3eaf4;
     --critical: #ff5a6e;
+    --tip-bg: #1d2c46; --tip-border: #3d5f96; --tip-fg: #e3eaf4;
     --sunset-a: #ff8a3d;
     --sunset-b: #e8384f;
     --sel: #182a45;
@@ -365,13 +368,27 @@ html, body, #root { height: 100%; margin: 0; }
 /* app tooltips (Tooltips.tsx): quicker and on-theme instead of the browser's own */
 .gd-tooltip {
   position: fixed; z-index: 100; transform: translateX(-50%); max-width: 280px;
-  padding: 4px 8px; border-radius: 6px; background: var(--toast-bg); color: var(--toast-fg);
-  font-size: 11px; line-height: 1.35; pointer-events: none; box-shadow: 0 2px 8px var(--shadow);
+  padding: 4px 8px; border-radius: 6px; background: var(--tip-bg); color: var(--tip-fg); border: 1px solid var(--tip-border);
+  font-size: 11px; line-height: 1.35; pointer-events: none; box-shadow: 0 2px 6px color-mix(in srgb, var(--shadow) 60%, transparent);
   animation: gd-tip-in 0.1s ease-out;
 }
 .gd-tooltip.above { transform: translate(-50%, -100%); }
+.gd-tooltip.right { transform: translateY(-100%); } /* beside a timeline bar (data-tip-place="right"): its bottom at the bar's middle */
+/* …and it casts the same shadow as a baseline (see .gd-ghost): a low parallelogram leaning left
+   (lit from the top right), sitting just below its bottom edge */
+/* (the note's look moves to an inner body, so the shadow can sit between the frame and it) */
+.gd-tooltip.right { box-shadow: none; background: none; border: 0; padding: 0; }
+.gd-tooltip.right .gd-tip-body {
+  position: relative; display: block; padding: 4px 8px; border-radius: 6px;
+  background: var(--tip-bg); border: 1px solid var(--tip-border);
+}
+.gd-tooltip.right::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -3px; height: 65%;
+  border-radius: 5px; background: color-mix(in srgb, var(--fg) 34%, transparent); filter: blur(1px);
+  transform: skewX(20deg); transform-origin: 50% 100%;
+}
 @keyframes gd-tip-in { from { opacity: 0; } to { opacity: 1; } }
-.gd-tooltip.fading { opacity: 0; transition: opacity 0.25s ease-in; } /* after 1.5s (TOOLTIP_SHOW) */
+.gd-tooltip.fading { opacity: 0; transition: opacity 0.25s ease-in; } /* after 2.5–7s, by length (Tooltips.tsx) */
 
 /* Export: a small menu under its button */
 .export { position: relative; display: inline-flex; }
@@ -429,3 +446,14 @@ html, body, #root { height: 100%; margin: 0; }
 .project-menu li.danger { color: var(--critical); }
 .project-menu li.danger.disabled { opacity: 0.4; cursor: default; }
 .project-menu li.action:hover, .project-menu li.danger:not(.disabled):hover { background: var(--toolbar-bg); }
+.toolbar .baseline-btn .baseline-date { font-weight: 500; opacity: 0.85; } /* the day it was set */
+/* Baseline as a split button while it's shown: one outline, the ↺ reset in its right end behind a divider
+   (as the project field's ▾) */
+.baseline-split { display: inline-flex; align-items: stretch; }
+.toolbar .baseline-split.with-reset .baseline-btn { border-radius: 6px 0 0 6px; }
+.toolbar .baseline-split .baseline-reset {
+  display: inline-flex; align-items: center; padding: 0 4px; margin-left: -1px;
+  border: 1px solid var(--accent); border-left-color: color-mix(in srgb, var(--accent) 45%, var(--bg)); border-radius: 0 6px 6px 0;
+  background: var(--bg); color: var(--accent);
+}
+.toolbar .baseline-split .baseline-reset:hover { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }

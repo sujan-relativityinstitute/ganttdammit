@@ -59,17 +59,16 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 ## Next: UI and UX polish
 - [ ] Summary rows as shaded bands across tasklist and timeline, with spacing between top-level groups
 - [x] "Add a task…" row below the last task (on hover), a + left of the last task's dot, Enter adds when nothing is selected
-- [ ] Hover tooltip on bars: dates and length
+- [x] Dates on hover (Preferences → View, off by default): a bar's dates and length, a milestone's date, a group bracket's total; otherwise only the critical-path and pin notes
 - [ ] Planned Start / Planned End columns (spot drift; we already store planned dates)
 - [x] Pin a milestone's date so dependencies can't push it: ⋮ Pin; open circle with a thumbtack pin; red with the overrun on hover when the work runs past it; in exports
 - [ ] Sort a group by start date
 - [ ] Drag column headings to reorder them
 - [ ] Search (⌘F): highlight or filter matching tasks
 - [ ] Command palette (⌘K)
-- [ ] Fit project to screen
-- [ ] Group rows show total duration
+- [x] Fit project to screen (the toolbar button left of Day / Week / Month): the whole span across the timeline
+- [x] Row height: Comfortable / Compact (Preferences → View); compact fits about 25% more rows; exports follow it
 - [ ] Bulk shift a multi-selection (e.g. slide a phase two weeks)
-- [ ] Owner initials chip after each bar
 
 ## Output (the presentation half)
 - [ ] **Executive roadmap view** (like Microsoft Project's Roadmap): a one-click, presentation-ready summary of the current project for upper management
@@ -93,8 +92,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 
 ## Planning depth
 - [x] Critical path highlight: toolbar toggle; red outline on critical bars and diamonds, red links; slack on hover; in exports
-- [x] Baselines: toolbar toggle (first click saves today's plan), Set again / Clear in the project menu, grey ghost bars, variance on hover and in a Variance column; saved with the project; in exports
-- [ ] Slipping-task highlight (past end and not done)
+- [x] Baselines: toolbar toggle (first click saves today's plan), shows the day it was set, ↺ reset beside it; Set again / Clear in the project menu, baseline shown as soft shadows of the bars (lit from the top right), variance in a Variance column; saved with the project; in exports
 - [ ] Task notes
 
 ## The app (before launch)
@@ -137,6 +135,7 @@ Not in release 1. Revisit about two years after launch, if v1 takes off and ther
 - [ ] Cost tracking and budgets (per-task cost, rate, totals per group; budget vs. actual)
 - [ ] Resource planning and workload: owner workload heatmap (one row per owner, one cell per day, coloured by load, to spot overbooking), and similar views
 - [ ] Enterprise edition: volume / site licenses, invoices and purchase orders, silent MSI install for IT departments, perhaps sign-in through the company's identity system (SSO), a no-telemetry / no-cloud privacy statement
+- [ ] Multiple named baselines (e.g. "Approved plan", "After the March change"), and re-baselining only selected tasks, as Microsoft Project does
 - [ ] Live multi-user editing: needs a server, so ongoing costs a one-time price can't fund; likely a paid add-on, or local-network sync without our servers. Decide when v2 is real.
 
 ## Not doing

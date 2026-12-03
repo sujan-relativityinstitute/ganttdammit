@@ -79,6 +79,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
   - Status markers on items (done ✓, at risk !, in progress –), derived from progress and dates
   - Stays linked to the plan: dates and progress update live; no separate copy to maintain
   - Clean timeline (weeks / months), today line, zoom; exports with the other outputs (PNG / PDF / slide)
+- [x] Copy image (Export menu): the PNG on the clipboard, to paste into slides, email or chat
 - [x] Export PNG / PDF, presentation-proportioned, in the current theme (light or dark); follows the tasklist columns, owner names and gridlines settings; logo and wordmark top right
 - [ ] Export SVG (vector); a vector PDF with selectable text
 - [ ] Print / fit to pages

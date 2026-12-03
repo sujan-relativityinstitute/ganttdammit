@@ -98,6 +98,8 @@ export interface ChartApi {
   setBaseline(): void;
   clearBaseline(): void;
   hasBaseline(): boolean;
+  /** Show a short note at the bottom of the chart (the toolbar's confirmations). */
+  note(text: string): void;
 }
 
 interface Props {
@@ -649,12 +651,13 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
 
   // ---- toolbar API + dev handle ---------------------------------------------------
   const target = () => editing?.id ?? selected;
-  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false });
+  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false, note: () => {} });
   apiRef.current.setBaseline = () => {
     const had = (() => { const p = proj.current(); return !!p && hasBaseline(p); })();
     act((d) => setBaseline(d));
     toast(`${had ? "Baseline replaced with" : "Baseline saved from"} today's plan · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
   };
+  apiRef.current.note = (text) => toast(text);
   apiRef.current.clearBaseline = () => {
     act((d) => clearBaseline(d));
     toast(`Baseline cleared · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);

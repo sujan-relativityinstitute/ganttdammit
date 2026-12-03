@@ -286,6 +286,21 @@ export default function App() {
     }
   };
 
+  // Copy image: the PNG straight onto the clipboard, to paste into a slide, an email or a chat.
+  // The clipboard item is handed over at once (with the image still being drawn), so the
+  // browser still counts it as part of the click.
+  const onCopyImage = () => {
+    if (!current || !chartApi) return;
+    const png = chartApi.exportImage("png", current.name).then((b) => {
+      if (!b) throw new Error("Nothing to copy");
+      return b;
+    });
+    navigator.clipboard
+      .write([new ClipboardItem({ "image/png": png })])
+      .then(() => chartApi.note("Chart copied as an image: paste it into a slide, an email or a chat"))
+      .catch((e) => report(new Error(`Couldn't copy the chart to the clipboard (${e?.message ?? e}). Use Export… → PNG image instead.`)));
+  };
+
   const onImport = run(async (s) => {
     const bundle = await openBundleFromFile();
     if (!bundle) return;
@@ -344,7 +359,7 @@ export default function App() {
           <Icon name="redo" />
         </button>
         <span className="sep" />
-        <ExportMenu disabled={!current} onPng={onExportImage("png")} onPdf={onExportImage("pdf")} onFile={onExport} />
+        <ExportMenu disabled={!current} onPng={onExportImage("png")} onCopy={onCopyImage} onPdf={onExportImage("pdf")} onFile={onExport} />
         {/* plan analysis: its own group, apart from the scale on the right */}
         <span className="sep" />
         {/* Baseline: a toggle like Critical path. With no baseline yet, the first click saves today's
@@ -461,7 +476,7 @@ export default function App() {
 }
 
 /** Export: a small menu under the button, PNG and PDF of the chart, or the project file. */
-function ExportMenu({ disabled, onPng, onPdf, onFile }: { disabled: boolean; onPng: () => void; onPdf: () => void; onFile: () => void }) {
+function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile }: { disabled: boolean; onPng: () => void; onCopy: () => void; onPdf: () => void; onFile: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -491,6 +506,9 @@ function ExportMenu({ disabled, onPng, onPdf, onFile }: { disabled: boolean; onP
             Project file<span>.gantt.json, to import later</span>
           </button>
           <hr role="separator" />
+          <button type="button" role="menuitem" onClick={pick(onCopy)}>
+            Copy image<span>to paste into a slide, an email or a chat</span>
+          </button>
           <button type="button" role="menuitem" onClick={pick(onPng)}>
             PNG image<span>for slides</span>
           </button>

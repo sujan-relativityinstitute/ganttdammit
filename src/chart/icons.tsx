@@ -6,6 +6,12 @@ const PATHS = {
   undo: <path d="M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a3.5 3.5 0 0 1 0 7H8" />,
   redo: <path d="M10.5 3.5l3 3-3 3M13.5 6.5h-7a3.5 3.5 0 0 0 0 7H8" />,
   milestone: <path d="M8 2.5 13.5 8 8 13.5 2.5 8z" />,
+  pin: (
+    <>
+      <circle cx="8" cy="6" r="3.5" />
+      <path d="M8 9.5V14.5" />
+    </>
+  ),
   calendar: <path d="M3 4.5h10v9H3zM3 7.5h10M6 3v3M10 3v3" />,
   columns: <path d="M2.5 3.5h11v9h-11zM6.5 3.5v9M10 3.5v9" />,
   owner: (

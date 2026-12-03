@@ -5,6 +5,9 @@ import { BRAND_GAP, WORDMARK_FONT, WORDMARK_WEIGHT, logoUrl, wordmark } from "..
 import { DAY_OFF_WIDTH, makeAxis, scaleRows, type ZoomLevel } from "./scale";
 import { BAR_H, HOL_TAG_TOP, MS_HALF, ROW_H, bracketPath, routeLinks, type Box } from "./Chart";
 import { holidayTags } from "./holidayTags";
+import { criticalPath } from "../model/critical";
+import { pinOverrun } from "../model/schedule";
+import { baselineOf, endVariance, varianceText } from "../model/baseline";
 
 /**
  * PNG / PDF export: the plan drawn fresh onto a canvas, not a screenshot. Presentation-shaped:
@@ -27,7 +30,7 @@ export interface ExportInput {
   /** The project's calendar, for holiday names in group rows. */
   calendar: ProjectCalendar;
   /** The tasklist's optional columns, as shown (Start, Duration, End, Progress, Owner). */
-  columns: { id: "start" | "duration" | "end" | "progress" | "owner"; label: string }[];
+  columns: { id: "start" | "duration" | "end" | "progress" | "owner" | "variance"; label: string }[];
   /** "Owner's name in tasklist" (Preferences → View): the owner beside each name, unless there's an Owner column. */
   ownerNames: boolean;
 }
@@ -58,6 +61,7 @@ function tokens() {
     bracketDone: v("--bracket-selected", "#6e7781"),
     label: v("--task-label", "#737d88"),
     owner: v("--owner-fg", "#4b5259"),
+    critical: v("--critical", "#d92d43"),
     palette: (key: string) => v(`--c-${key}`, v("--bar", "#4f7cf7")),
   };
 }
@@ -117,6 +121,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
       : id === "end" ? formatDate(addDays(span.end, -1))
       : id === "duration" ? (!r.isSummary && t.duration === 0 ? "◆" : `${inTaskRegion(p, t.id, () => workdaysBetween(span.start, span.end))}d`)
       : id === "progress" ? `${Math.round(rollupProgress(p, t.id) * 100)}%`
+      : id === "variance" ? varianceText(endVariance(p, t.id))
       : t.owner ?? "";
   };
   const cols = input.columns.map((c) => {
@@ -177,6 +182,8 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
   const grid = !app?.classList.contains("no-grid");
   const fade = !app?.classList.contains("no-fade");
   const holNames = !app?.classList.contains("no-holnames"); // holiday names in group rows (Preferences → View)
+  const crit = app?.classList.contains("show-critical") ? criticalPath(p) : null; // the critical path, when it's shown
+  const ghosts = !!app?.classList.contains("show-baseline"); // the baseline, when it's shown
   const GROUP_DROP = holNames ? 3 : 0; // brackets and their names sit lower, under the holiday names
 
   // ---- title -------------------------------------------------------------------------------
@@ -334,6 +341,30 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
     }
   }
 
+  // ---- baseline ghosts: thin grey bars along the bottom of each row (a small diamond for a milestone)
+  if (ghosts) {
+    rows.forEach((r, i) => {
+      const bl = baselineOf(p, r.task.id);
+      if (!bl) return;
+      const y = bodyTop + i * ROW_H + ROW_H - 7;
+      if (!r.isSummary && r.task.duration === 0) {
+        const cx = Math.max((X(bl.start) + X(bl.end)) / 2, X(bl.end) - MS_HALF - 1);
+        ctx.save();
+        ctx.translate(cx, y + 3);
+        ctx.rotate(Math.PI / 4);
+        ctx.strokeStyle = mix(ctx, T.muted, T.bg, 0.55);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-3, -3, 6, 6);
+        ctx.restore();
+        return;
+      }
+      ctx.fillStyle = mix(ctx, T.muted, T.bg, r.isSummary ? 0.35 : 0.45);
+      const path = new Path2D();
+      path.roundRect(X(bl.start), r.isSummary ? y + 1 : y, Math.max(3, X(bl.end) - X(bl.start)), r.isSummary ? 2 : 4, r.isSummary ? 1 : 2);
+      ctx.fill(path);
+    });
+  }
+
   // ---- links (under the bars), routed by the timeline's rules ------------------------------
   const obstacles: { id: Id; left: number; right: number; top: number; bottom: number; name?: boolean }[] = [];
   for (const r of rows) {
@@ -362,11 +393,11 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
   }
   const { routes, labelRoom } = routeLinks(links, box, (id) => isMilestone(p, id), obstacles);
   const drawLinks = (dashed: boolean) => {
-    ctx.strokeStyle = T.link;
     ctx.lineWidth = dashed ? 1.5 : 2;
     ctx.setLineDash(dashed ? [3, 3] : []);
     ctx.lineJoin = "miter";
-    for (const r of routes.values()) {
+    for (const [lid, r] of routes) {
+      ctx.strokeStyle = crit?.criticalLinks.has(lid) ? T.critical : T.link;
       ctx.stroke(new Path2D(r.d));
       if (dashed) continue;
       const pts = r.head.split(" ").map((xy) => xy.split(",").map(Number));
@@ -403,6 +434,28 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
         ctx.fillRect(0, 0, w * done, 15);
       }
       ctx.restore();
+    } else if (isMilestone(p, id) && p.tasks[id].pinned) {
+      // a pinned milestone: an open circle (filled when done) with a pin down to the row's bottom; red if overrun
+      const cx = b.left + b.width / 2, cy = b.mid, col = pinOverrun(p, id) ? T.critical : c;
+      const rowBottom = bodyTop + (index.get(id)! + 1) * ROW_H - 1;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(cx - 1.5, cy + 6);
+      ctx.lineTo(cx + 1.5, cy + 6);
+      ctx.lineTo(cx + 0.5, rowBottom);
+      ctx.lineTo(cx - 0.5, rowBottom);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx, cy, isDone(p, id) ? 7 : 5.5, 0, Math.PI * 2);
+      if (isDone(p, id)) ctx.fill();
+      else {
+        ctx.fillStyle = T.bg;
+        ctx.fill();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
     } else if (isMilestone(p, id)) {
       const cx = b.left + b.width / 2, cy = b.mid;
       ctx.save();
@@ -434,10 +487,29 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
         ctx.globalAlpha = 1;
       }
       ctx.restore();
-      ctx.strokeStyle = mix(ctx, c, T.bg, 0.7);
+      // its edge: a darker tint, or on the critical path the background colour (a thin gap inside the red outline)
+      ctx.strokeStyle = crit?.critical.has(id) ? T.bg : mix(ctx, c, T.bg, 0.7);
       ctx.lineWidth = 1;
       ctx.stroke(rounded(b.left + 0.5, b.top + 0.5, b.width - 1, BAR_H - 1, 5.5));
     }
+  }
+
+  // ---- the critical path: a red outline round its bars and diamonds ------------------------
+  if (crit) {
+    ctx.strokeStyle = T.critical;
+    ctx.lineWidth = 2;
+    for (const r of rows) {
+      const id = r.task.id, b = box(id);
+      if (!b || r.isSummary || !crit.critical.has(id)) continue;
+      if (isMilestone(p, id)) {
+        ctx.save();
+        ctx.translate(b.left + b.width / 2, b.mid);
+        ctx.rotate(Math.PI / 4);
+        ctx.stroke(rounded(-10.5, -10.5, 21, 21, 3));
+        ctx.restore();
+      } else ctx.stroke(rounded(b.left - 1.5, b.top - 1.5, b.width + 3, BAR_H + 3, 7.5));
+    }
+    ctx.lineWidth = 1;
   }
 
   // ---- where a link passes behind a bar, that stretch dashed on top --------------------------
@@ -495,7 +567,18 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
   rows.forEach((r, i) => {
     const id = r.task.id, y = bodyTop + i * ROW_H, mid = y + (ROW_H - 1) / 2;
     const c = colorOf(id), dotX = PAD + r.level * 16 + 6;
-    if (!r.isSummary && isMilestone(p, id)) {
+    if (!r.isSummary && isMilestone(p, id) && r.task.pinned) {
+      ctx.beginPath(); // a pinned milestone: a small circle
+      ctx.arc(dotX, mid, isDone(p, id) ? 5 : 4, 0, Math.PI * 2);
+      if (isDone(p, id)) {
+        ctx.fillStyle = c;
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = c;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    } else if (!r.isSummary && isMilestone(p, id)) {
       ctx.save();
       ctx.translate(dotX, mid);
       ctx.rotate(Math.PI / 4);

@@ -42,39 +42,53 @@ export function earliestStart(p: Project, id: Id): Date | null {
   return inTaskRegion(p, id, () => earliestStartHere(p, id));
 }
 function earliestStartHere(p: Project, id: Id): Date | null {
-  const own = spanOf(p, id);
-  const length = workdaysBetween(own.start, own.end); // working days
-  const milestone = isMilestone(p, id);
   let best: Date | null = null;
   for (const l of incomingLinks(p, id)) {
-    if (!p.tasks[l.source]) continue;
-    const pred = spanOf(p, l.source);
-    let start: Date;
-    if (milestone) {
-      // A milestone sits at the end of its day, so after a task it lands on
-      // that task's last day (finishing Friday → milestone on Friday).
-      const at =
-        l.type === SS ? nextWorkday(pred.start)
-        : l.type === SF ? prevWorkday(addDays(pred.start, -1))
-        : addDays(pred.end, -1); // FS / FF: the predecessor's last working day
-      start = addWorkdays(prevWorkday(at), l.lag);
-      if (!best || start > best) best = start;
-      continue;
-    }
-    // Lags count working days; starts land on working days.
-    if (l.type === FS) start = addWorkdays(nextWorkday(pred.end), l.lag);
-    else if (l.type === SS) start = addWorkdays(nextWorkday(pred.start), l.lag);
-    else {
-      // FF / SF: our last working day may be no earlier than this one.
-      const last =
-        l.type === FF
-          ? addWorkdays(addDays(pred.end, -1), l.lag) // pred.end - 1 is its last working day
-          : addWorkdays(nextWorkday(pred.start), l.lag - 1);
-      start = addWorkdays(prevWorkday(last), -(length - 1));
-    }
-    if (!best || start > best) best = start;
+    const start = linkStartHere(p, l);
+    if (start && (!best || start > best)) best = start;
   }
   return best;
+}
+
+/**
+ * A pinned milestone holds its date even when its links would push it later: how many
+ * working days past it they reach (0 when they don't, or it isn't pinned).
+ */
+export function pinOverrun(p: Project, id: Id): number {
+  const t = p.tasks[id];
+  if (!t?.pinned) return 0;
+  const req = earliestStart(p, id);
+  return req && req > t.start ? inTaskRegion(p, id, () => workdaysBetween(t.start, req)) : 0;
+}
+
+/** The earliest start link `l` alone allows its target (in the target's region), or null if its source is gone. */
+export function linkRequiredStart(p: Project, l: Link): Date | null {
+  return inTaskRegion(p, l.target, () => linkStartHere(p, l));
+}
+function linkStartHere(p: Project, l: Link): Date | null {
+  const id = l.target;
+  if (!p.tasks[l.source] || !p.tasks[id]) return null;
+  const pred = spanOf(p, l.source);
+  if (isMilestone(p, id)) {
+    // A milestone sits at the end of its day, so after a task it lands on
+    // that task's last day (finishing Friday → milestone on Friday).
+    const at =
+      l.type === SS ? nextWorkday(pred.start)
+      : l.type === SF ? prevWorkday(addDays(pred.start, -1))
+      : addDays(pred.end, -1); // FS / FF: the predecessor's last working day
+    return addWorkdays(prevWorkday(at), l.lag);
+  }
+  // Lags count working days; starts land on working days.
+  if (l.type === FS) return addWorkdays(nextWorkday(pred.end), l.lag);
+  if (l.type === SS) return addWorkdays(nextWorkday(pred.start), l.lag);
+  // FF / SF: our last working day may be no earlier than this one.
+  const own = spanOf(p, id);
+  const length = workdaysBetween(own.start, own.end); // working days
+  const last =
+    l.type === FF
+      ? addWorkdays(addDays(pred.end, -1), l.lag) // pred.end - 1 is its last working day
+      : addWorkdays(nextWorkday(pred.start), l.lag - 1);
+  return addWorkdays(prevWorkday(last), -(length - 1));
 }
 
 /** Move a task so its span starts at `start`. Returns every task whose dates changed. */
@@ -112,7 +126,7 @@ export function enforce(d: Draft, seeds: Iterable<Id>): EnforceResult {
   const limit = Math.max(10, Object.keys(d.tasks).length);
 
   const clamp = (id: Id): boolean => {
-    if (!d.tasks[id] || looped.has(id)) return true;
+    if (!d.tasks[id] || looped.has(id) || d.tasks[id].pinned) return true; // a pinned milestone holds its date (see pinOverrun)
     const req = earliestStart(d.project, id);
     if (!req || req <= spanOf(d.project, id).start) return true;
     const n = (moves.get(id) ?? 0) + 1;

@@ -49,6 +49,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/0007_regions.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 8,
+            description: "tasks.baseline_start, baseline_end, pinned",
+            sql: include_str!("../migrations/0008_baseline_pinned.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

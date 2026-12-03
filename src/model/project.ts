@@ -44,6 +44,10 @@ export interface Task {
   color: string | null;
   /** Region id set on a group (its tasks follow it), or null to follow the group it's in. See regionOf. */
   region: string | null;
+  /** The dates saved by "Set baseline" (end exclusive), to compare the plan against; null if it wasn't in the baseline. Plain tasks only. */
+  baseline: { start: Date; end: Date } | null;
+  /** A milestone pinned to its date: dependencies can't push it; running past it shows as an overrun. */
+  pinned: boolean;
 }
 
 export interface Link {

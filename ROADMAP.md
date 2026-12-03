@@ -1,6 +1,6 @@
 # GanttDammit roadmap
 
-A running list of planned features, checked off as they ship. The guiding goal: **a first-draft Gantt at the speed of thought**, with minimal clicks, no popups, and presentation-ready output, for one person building the plan. No collaboration features. Sold as a $5 one-time app (Mac App Store, Microsoft Store, Play Store).
+A running list of planned features, checked off as they ship. The guiding goal: **a first-draft Gantt at the speed of thought**, with minimal clicks, no popups, and presentation-ready output, for one person building the plan. No collaboration features. Sold as a one-time app at $5.99, about $5 net per install after store fees (Mac App Store, Microsoft Store, Play Store; see Pricing below).
 
 `[x]` done · `[~]` in progress · `[ ]` planned
 
@@ -49,6 +49,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Day-off shading per row in its region's calendar at every zoom (Month: holidays only); with several regions no day column narrows
 - [x] Each group shows its region once the plan uses regions: "Assembly (TW)" on the timeline, and in the names column and timeline of PNG / PDF exports
 - [x] Holiday names in group rows, over the holiday between round-cornered brackets; a View setting (on by default); in exports too
+- [x] Deleting a project: archives its project file first, fades it with a 10-second countdown under the Delete button (Undo / ⌘Z keeps it, Esc deletes now); Recently deleted in the project list restores any of the last 30
 - [ ] Regions: set on individual tasks, owner → region, built-in country holiday lists
 - [x] Gated tasks: dragging the start edge left does nothing
 
@@ -60,7 +61,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] "Add a task…" row below the last task (on hover), a + left of the last task's dot, Enter adds when nothing is selected
 - [ ] Hover tooltip on bars: dates and length
 - [ ] Planned Start / Planned End columns (spot drift; we already store planned dates)
-- [ ] Pin a milestone's date so dependencies can't push it
+- [x] Pin a milestone's date so dependencies can't push it: ⋮ Pin; open circle with a thumbtack pin; red with the overrun on hover when the work runs past it; in exports
 - [ ] Sort a group by start date
 - [ ] Drag column headings to reorder them
 - [ ] Search (⌘F): highlight or filter matching tasks
@@ -86,21 +87,35 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [ ] Calendar (.ics) export of milestones
 
 ## Interchange
-- [ ] Paste-to-timeline: indented bullet lists and spreadsheet rows become tasks
+- [x] Paste-to-timeline: indented / bulleted / numbered lists and Markdown headings, and spreadsheet rows (by header or guessed, MS Project formats), become nested tasks; undated ones chain; one undo step
 - [ ] MS Project XML (MSPDI) export, then import
 - [ ] CSV / Excel export
 
 ## Planning depth
-- [ ] Critical path highlight
-- [ ] Baselines: planned vs. actual ghost bars
+- [x] Critical path highlight: toolbar toggle; red outline on critical bars and diamonds, red links; slack on hover; in exports
+- [x] Baselines: Set / Set again / Clear (Baseline ▾), grey ghost bars, variance on hover and in a Variance column; saved with the project; in exports
 - [ ] Slipping-task highlight (past end and not done)
 - [ ] Task notes
 
 ## The app (before launch)
 - [ ] Revive the Tauri desktop app (Mac, Windows; Android / iOS later)
 - [ ] Real `.gantt` files: open and save anywhere, safe (atomic) saving, autosave and backups
-- [ ] Shared-drive use, one person at a time: lock file ("opened by …"), conflict check before saving
+- [ ] Deleted-project archive as real files: each deletion writes a `.gantt.json` to an Archive folder in the app's data folder (the browser version keeps them in its own storage, lost if site data is cleared)
+- [ ] Shared-drive use, one person at a time (Dropbox / OneDrive / Google Drive / network shares). Synced drives have no real file locking, so GanttDammit **detects** conflicts rather than assuming it can prevent them:
+  - **Lock file** next to the project (`Plan.gantt.lock`: who, which computer, since when, last heartbeat). Whoever opens it first edits; everyone else opens it **read-only**, with a bar saying "Being edited by Sam since 9:40". The editor's app refreshes the heartbeat every minute or so and removes the lock on close.
+  - **Stale lock** (heartbeat older than about 10 minutes, e.g. after a crash or a laptop closed mid-edit): offer **Take over editing**, with a confirmation that names who had it and when they were last active.
+  - **Conflict check before every save:** remember the file's fingerprint (hash and modified time) when it's opened or last saved. If the file on disk has changed since, don't overwrite it: save ours alongside as `Plan (Sujan's copy, 2026-12-02).gantt` and say so.
+  - **Sync services' "conflicted copy" files** (Dropbox's `Plan (Sam's conflicted copy …).gantt`, OneDrive's `Plan-LAPTOP.gantt`, etc.): spot them next to the project on open and offer to open either version side by side and keep one. They are never deleted silently.
+  - **Atomic saves:** write to a temporary file in the same folder, flush it to disk, then rename it over the original, so a sync that catches a save partway through can't corrupt the project. Keep the previous version as a `.bak` (plus the autosave/backups item above).
 - [ ] Store builds and purchase (Mac App Store, Microsoft Store, Play Store)
+
+### Pricing (researched Dec 2026; re-check each store's console before setting prices)
+Goal: at least $5 net per install. Plan: **$5.99** in the US; set **€6.99 / £6.99** (or €7.99) by hand rather than taking the stores' converted prices.
+
+- **Store fees, small developer (under $1M a year):** Apple 15% (Small Business Program: enrol before launch, or it's 30%); Google Play 10% on the first $1M in the US, EEA and UK from June 30, 2026 (15% in markets not yet switched); Microsoft Store 15% with its checkout, 0% with our own (a payment provider then takes about 3–5%).
+- **Tax:** US prices exclude sales tax; EU / UK prices include VAT (~20%), removed before the store's fee, so the same sticker pays less there.
+- **Net per sale:** $5.99 → $5.09 (Apple / Microsoft), $5.39 (Google). €6.99 → about €4.95 (Apple / Microsoft), €5.24 (Google). €7.99 → about €5.66 / €5.99. ($4.99 would net only $4.24–4.49.)
+- **Windows:** own checkout nets about $5.70 instead of $5.09, at the cost of setting up a payment provider.
 
 ## Competitive notes: regions and calendars (researched Dec 2026)
 Why regions work the way they do, and what to say about them. Pricing changes often: re-check before quoting it.

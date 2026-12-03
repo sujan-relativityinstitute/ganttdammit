@@ -35,6 +35,11 @@ export interface TaskRow {
   color?: string | null;
   /** A group's region id (its tasks follow it), or null to follow the group it's in. */
   region?: string | null;
+  /** The baseline's start and (exclusive) end, same date format; null when not in the baseline. */
+  baseline_start?: string | null;
+  baseline_end?: string | null;
+  /** A pinned milestone (1) holds its date. */
+  pinned?: boolean | number | null;
   created_at: string;
   updated_at: string;
 }

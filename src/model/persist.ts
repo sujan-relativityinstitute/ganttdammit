@@ -44,6 +44,8 @@ export function projectFromRows(tasks: TaskRow[], links: LinkRow[]): Project {
       owner: r.owner ?? null,
       color: r.color ?? null,
       region: r.region ?? null,
+      baseline: r.baseline_start && r.baseline_end ? { start: fromRowDate(r.baseline_start), end: fromRowDate(r.baseline_end) } : null,
+      pinned: !!r.pinned,
     };
   }
   // A parent that no longer exists would orphan its subtree: lift it to the top.
@@ -80,6 +82,9 @@ function taskToRow(p: Project, t: Task, projectId: string): TaskInput {
     owner: t.owner,
     color: t.color,
     region: t.region,
+    baseline_start: t.baseline ? toRowDate(t.baseline.start) : null,
+    baseline_end: t.baseline ? toRowDate(t.baseline.end) : null,
+    pinned: t.pinned,
   };
 }
 

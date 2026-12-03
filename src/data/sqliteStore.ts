@@ -81,17 +81,18 @@ export class SqliteStore implements ProjectStore {
     const now = nowIso();
     await this.db.execute(
       `INSERT INTO tasks (id, project_id, parent_id, text, type, start_date,
-                          duration, progress, sort_order, is_open, owner, planned_start, color, progress_before, done_snapshot, region, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16, $17, $11, $11)
+                          duration, progress, sort_order, is_open, owner, planned_start, color, progress_before, done_snapshot, region, baseline_start, baseline_end, pinned, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16, $17, $18, $19, $20, $11, $11)
        ON CONFLICT(id) DO UPDATE SET
          parent_id = excluded.parent_id, text = excluded.text, type = excluded.type,
          start_date = excluded.start_date, duration = excluded.duration,
          progress = excluded.progress, sort_order = excluded.sort_order,
          is_open = excluded.is_open, owner = excluded.owner,
          planned_start = excluded.planned_start, color = excluded.color,
-         progress_before = excluded.progress_before, done_snapshot = excluded.done_snapshot, region = excluded.region, updated_at = excluded.updated_at`,
+         progress_before = excluded.progress_before, done_snapshot = excluded.done_snapshot, region = excluded.region,
+         baseline_start = excluded.baseline_start, baseline_end = excluded.baseline_end, pinned = excluded.pinned, updated_at = excluded.updated_at`,
       [t.id, t.project_id, t.parent_id, t.text, t.type, t.start_date,
-       t.duration, t.progress, t.sort_order, t.is_open ? 1 : 0, now, t.owner, t.planned_start ?? null, t.color ?? null, t.progress_before ?? null, t.done_snapshot ?? null, t.region ?? null],
+       t.duration, t.progress, t.sort_order, t.is_open ? 1 : 0, now, t.owner, t.planned_start ?? null, t.color ?? null, t.progress_before ?? null, t.done_snapshot ?? null, t.region ?? null, t.baseline_start ?? null, t.baseline_end ?? null, t.pinned ? 1 : 0],
     );
     await this.touchProject(t.project_id, now);
   }

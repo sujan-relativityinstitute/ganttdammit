@@ -255,6 +255,16 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-bar.selected:not(.summary):not(.milestone) {
   box-shadow: var(--bar-edge), 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
 }
+/* the critical path (toolbar toggle): a red outline round critical bars and diamonds, and their links in red */
+/* (the bar's own edge turns the background colour: a thin gap inside the red, so it stands out even on a red bar) */
+.gd-bar.critical:not(.summary):not(.milestone) { box-shadow: 0 0 0 2px var(--critical); }
+.gd-bar.critical:not(.summary):not(.milestone)::after { /* the gap, drawn over the done part and the faded days off too */
+  content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--bg);
+}
+.gd-bar.critical.selected:not(.summary):not(.milestone) { box-shadow: 0 0 0 2px var(--critical), 0 0 0 5px color-mix(in srgb, var(--accent) 35%, transparent); }
+.gd-bar.milestone.critical .gd-diamond { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--critical); }
+.gd-link.critical { --c: var(--critical); }
 .gd-progress {
   position: absolute; left: 0; top: 0; bottom: 0; pointer-events: none;
   background: var(--c, var(--bar)); border-radius: var(--bar-radius) 0 0 var(--bar-radius);
@@ -380,6 +390,17 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
   border-radius: 2px; transform: rotate(45deg); pointer-events: none;
 }
 .gd-diamond.done { background: var(--c, var(--milestone)); }
+/* A pinned milestone: an open circle (filled when done) with a pin down to the bottom of its
+   row, like a thumbtack holding it to its date. Red when the work before it runs past it. */
+.gd-bar.milestone.pinned .gd-diamond { width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; transform: none; }
+.gd-bar.milestone.pinned .gd-diamond::after {
+  /* from just inside the circle's rim to the bottom of the row (the circle's centre is 14.5px down a 30px row) */
+  content: ""; position: absolute; left: 50%; top: calc(100% - 1px); width: 3px; height: 10px; margin-left: -1.5px;
+  background: var(--c, var(--milestone)); clip-path: polygon(0 0, 100% 0, 65% 100%, 35% 100%); /* tapering to a fine point */
+}
+.gd-bar.milestone.pinned.overrun .gd-diamond { border-color: var(--critical); }
+.gd-bar.milestone.pinned.overrun .gd-diamond.done { background: var(--critical); }
+.gd-bar.milestone.pinned.overrun .gd-diamond::after { background: var(--critical); }
 .gd-bar.milestone.selected { box-shadow: none; }
 .gd-bar.milestone.selected .gd-diamond { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .gd-bar.milestone .gd-flash { left: calc(100% + 6px); right: auto; color: var(--fg); } /* beside the diamond */
@@ -400,6 +421,7 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
   box-sizing: border-box; border: 2px solid var(--c, var(--bar)); background: transparent; /* like the ◆: open until done */
 }
 .gd-dot.ms.done { background: var(--c, var(--bar)); }
+.gd-dot.ms.pinned { border-radius: 50%; transform: none; } /* a pinned milestone: a small circle in the tasklist */
 .gd-dot:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--bar)) 30%, transparent); }
 .gd-dotwrap { position: relative; flex: none; display: inline-flex; align-items: center; }
 /* The colour strip: slides out of the dot over the name, after a short hover (or at once on click). */
@@ -548,3 +570,15 @@ body.gd-edge-held .gd-link-zone { display: none; }
 }
 .gd-region.inherited { color: var(--muted); border-style: dashed; }
 .gd-region:hover { border-color: var(--muted); }
+
+/* Baseline ghosts: a thin grey bar along the bottom of each row at its baseline dates
+   (a small diamond for a milestone), under the bars */
+.gd-ghost {
+  position: absolute; height: 4px; border-radius: 2px; z-index: 1; pointer-events: none;
+  background: color-mix(in srgb, var(--muted) 45%, var(--bg));
+}
+.gd-ghost.group { height: 2px; margin-top: 1px; background: color-mix(in srgb, var(--muted) 35%, var(--bg)); }
+.gd-ghost.ms {
+  width: 8px; height: 8px; border-radius: 1px; transform: rotate(45deg); background: transparent;
+  box-sizing: border-box; border: 2px solid color-mix(in srgb, var(--muted) 55%, var(--bg));
+}

@@ -35,6 +35,9 @@ import {
   type LinkType,
   type Project,
 } from "../model/project";
+import { baselineOf, endVariance, hasBaseline, varianceNote, varianceText } from "../model/baseline";
+import { criticalPath } from "../model/critical";
+import { parseOutline } from "../entry/pasteOutline";
 import { holidayTags } from "./holidayTags";
 import {
   addLink,
@@ -54,6 +57,10 @@ import {
   outdentMany,
   copyTasks,
   pasteTasks,
+  setPinned,
+  setBaseline,
+  clearBaseline,
+  addOutline,
   type Clip,
   setDone,
   setColor,
@@ -69,7 +76,7 @@ import {
   type OpResult,
   setNewTaskDays,
 } from "../model/ops";
-import { earliestStart, enforce, relax } from "../model/schedule";
+import { earliestStart, enforce, pinOverrun, relax } from "../model/schedule";
 import { useProject } from "./useProject";
 import { makeAxis, pxPerDay, scaleRows, timeRange, type ZoomLevel } from "./scale";
 import { Icon } from "./icons";
@@ -87,6 +94,10 @@ export interface ChartApi {
   redo(): void;
   /** The chart drawn for a PNG or PDF (see exportChart.ts), titled `name`. */
   exportImage(format: "png" | "pdf", name: string): Promise<Blob | null>;
+  /** Baseline: save today's plan to compare against (one undo step), forget it, or ask if there is one. */
+  setBaseline(): void;
+  clearBaseline(): void;
+  hasBaseline(): boolean;
 }
 
 interface Props {
@@ -113,6 +124,12 @@ interface Props {
   onReady?: (api: ChartApi | null) => void;
   /** Called whenever Undo / Redo become (un)available, for the toolbar buttons. */
   onHistory?: (h: { canUndo: boolean; canRedo: boolean }) => void;
+  /** Highlight the critical path (toolbar toggle): critical bars and links, slack on hover. */
+  showCritical?: boolean;
+  /** Show the baseline (toolbar Baseline menu): grey ghost bars at the baseline dates, variance on hover. */
+  showBaseline?: boolean;
+  /** Told whether the project has a baseline, whenever that may have changed. */
+  onBaseline?: (has: boolean) => void;
 }
 
 export const ROW_H = 30;
@@ -235,15 +252,18 @@ function edgeHolidaysHere(span: { start: Date; end: Date }, dir: 1 | -1): { name
 
 /** Copied tasks (⌘C). Module-level, so a copy can be pasted into another project too. */
 let clipboard: Clip | null = null;
+/** The text ⌘C put on the system clipboard with it: a paste of exactly that pastes the tasks themselves. */
+let clipboardText = "";
 
 /** Optional tasklist columns, after the name. None are shown by default. */
-export type ColumnId = "start" | "duration" | "end" | "progress" | "owner";
+export type ColumnId = "start" | "duration" | "end" | "progress" | "owner" | "variance";
 const COLUMNS: { id: ColumnId; label: string; width: number }[] = [
   { id: "start", label: "Start", width: 82 },
   { id: "duration", label: "Duration", width: 64 },
   { id: "end", label: "End", width: 82 },
   { id: "progress", label: "Progress", width: 72 },
   { id: "owner", label: "Owner", width: 96 },
+  { id: "variance", label: "Variance", width: 72 },
 ];
 const COLUMNS_KEY = "gd.columns";
 function loadColumns(): ColumnId[] {
@@ -285,7 +305,7 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, dateFormat = "mdy", onPinch, onError, onReady, onHistory }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, dateFormat = "mdy", onPinch, onError, onReady, onHistory, showCritical = false, showBaseline = false, onBaseline }: Props) {
   setNewTaskDays(newTaskDays); // module settings read by createTask and History
   setUndoLevels(undoLevels);
   setDateFormat(dateFormat);
@@ -559,6 +579,25 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       )),
     );
   }, [offRuns, rows, project, calendar, xOf]);
+  /** The critical path (model/critical.ts), when it's being shown. */
+  const crit = useMemo(() => (showCritical && project ? criticalPath(project) : null), [showCritical, project, weekKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const baselineNow = !!project && hasBaseline(project);
+  useEffect(() => onBaseline?.(baselineNow), [baselineNow, onBaseline]);
+  /** Baseline ghosts: a thin grey bar under each row at its baseline dates (a small diamond for a milestone). */
+  const ghostEls = useMemo(() => {
+    if (!showBaseline || !project) return null;
+    return rows.map((r, i) => {
+      const b = baselineOf(project, r.task.id);
+      if (!b) return null;
+      const top = i * ROW_H + ROW_H - 7;
+      if (!r.isSummary && r.task.duration === 0) {
+        const centre = Math.max((xOf(b.start) + xOf(b.end)) / 2, xOf(b.end) - MS_HALF - 1);
+        return <div key={r.task.id} className="gd-ghost ms" style={{ left: centre - 4, top: top - 1 }} />;
+      }
+      const left = xOf(b.start);
+      return <div key={r.task.id} className={`gd-ghost${r.isSummary ? " group" : ""}`} style={{ left, top, width: Math.max(3, xOf(b.end) - left) }} />;
+    });
+  }, [showBaseline, project, rows, xOf]);
   /** Holiday names in group rows (holidayTags.ts); hidden by Preferences → View when switched off. */
   const holidayTagEls = useMemo(
     () =>
@@ -609,7 +648,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
 
   // ---- toolbar API + dev handle ---------------------------------------------------
   const target = () => editing?.id ?? selected;
-  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null });
+  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false });
+  apiRef.current.setBaseline = () => void act((d) => setBaseline(d));
+  apiRef.current.clearBaseline = () => void act((d) => clearBaseline(d));
+  apiRef.current.hasBaseline = () => { const p = proj.current(); return !!p && hasBaseline(p); };
   apiRef.current.exportImage = async (format, name) => {
     const p = proj.current();
     if (!p) return null;
@@ -882,8 +924,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       const t = ev.target as HTMLElement | null;
       const typing = !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
       const k = ev.key.toLowerCase();
-      if (mod && !ev.shiftKey && !ev.altKey && (k === "c" || k === "v") && !typing) {
-        if (k === "c") {
+      if (mod && !ev.shiftKey && !ev.altKey && k === "c" && !typing) {
+        {
           const ids = [...extra, ...(selected ? [selected] : [])];
           const p = proj.current();
           if (!ids.length || !p) return;
@@ -891,17 +933,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
           clipboard = copyTasks(p, ids);
           // Also put the names on the system clipboard, indented, for pasting into notes.
           const depth = (id: Id) => clipboard!.tasks.filter((x) => ancestorsOf(p, id).includes(x.id)).length;
-          void navigator.clipboard?.writeText(clipboard.tasks.map((x) => "  ".repeat(depth(x.id)) + x.text).join("\n")).catch(() => {});
+          clipboardText = clipboard.tasks.map((x) => "  ".repeat(depth(x.id)) + x.text).join("\n");
+          void navigator.clipboard?.writeText(clipboardText).catch(() => {});
           toast(`Copied ${clipboard.tasks.length} task${clipboard.tasks.length === 1 ? "" : "s"}`);
-        } else {
-          if (!clipboard) return;
-          ev.preventDefault();
-          const clip = clipboard;
-          const roots = act((d) => pasteTasks(d, clip, selected && d.tasks[selected] ? selected : null)) ?? [];
-          if (roots.length) {
-            setExtra(new Set(roots.slice(0, -1)));
-            focusKeeping(roots[roots.length - 1]); // the pasted tasks end up selected
-          }
         }
         return;
       }
@@ -996,6 +1030,39 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [editing, selected, extra, run, proj, startEdit, act, toast, selectRange, insertKey]);
+
+  // ⌘V (when not typing in a field): tasks copied here with ⌘C paste as themselves; any other
+  // text (a list from notes, Word or an email; rows from a spreadsheet) becomes new tasks
+  // (paste-to-timeline, entry/pasteOutline.ts), right after the selected task or at the end.
+  useEffect(() => {
+    const onPaste = (ev: ClipboardEvent) => {
+      if (editing) return;
+      const t = ev.target as HTMLElement | null;
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      const text = ev.clipboardData?.getData("text/plain") ?? "";
+      const after = selected && proj.current()?.tasks[selected] ? selected : null;
+      const select = (roots: Id[]) => {
+        if (!roots.length) return;
+        setExtra(new Set(roots.slice(0, -1)));
+        focusKeeping(roots[roots.length - 1]); // the pasted tasks end up selected
+      };
+      if (clipboard && (!text.trim() || text === clipboardText)) {
+        ev.preventDefault();
+        const clip = clipboard;
+        select(act((d) => pasteTasks(d, clip, after && d.tasks[after] ? after : null)) ?? []);
+        return;
+      }
+      const outline = parseOutline(text);
+      if (!outline) return;
+      ev.preventDefault();
+      select(act((d) => addOutline(d, outline.rows, after && d.tasks[after] ? after : null)) ?? []);
+      const n = outline.rows.length;
+      const undo = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z";
+      toast(`Added ${n} task${n === 1 ? "" : "s"} from the pasted ${outline.kind === "table" ? "rows" : "list"}${outline.unreadable ? ` (${outline.unreadable} with dates it couldn't read)` : ""} · ${undo} to undo`);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  });
 
   // ---- tasklist actions -------------------------------------------------------------
   /**
@@ -1098,6 +1165,11 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       case "milestone": {
         const t = proj.current()?.tasks[id];
         if (t) run((d) => setMilestone(d, id, t.duration !== 0));
+        break;
+      }
+      case "pin": {
+        const t = proj.current()?.tasks[id];
+        if (t) run((d) => setPinned(d, id, !t.pinned));
         break;
       }
       case "delete": {
@@ -1254,20 +1326,14 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       }
     };
     // Near an edge of the view, keep scrolling it (up/down only when moving a bar, not resizing).
-    let raf = 0;
-    const tick = () => {
+    let raf = 0, then = performance.now();
+    const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
+      const dt = Math.min(150, now - then); // capped, so a stalled frame doesn't jump far
+      then = now;
       const el = scrollRef.current, cur = barDragLive.current;
       if (!el || !last || !cur?.active) return;
-      const r = el.getBoundingClientRect(), E = 32, V = 10;
-      const top = r.top + headerHRef.current, left = r.left + listWRef.current;
-      const vx = last.clientX < left + E ? -V : last.clientX > r.right - E ? V : 0;
-      const vy = cur.mode !== "move" ? 0 : last.clientY < top + E ? -V : last.clientY > r.bottom - E ? V : 0;
-      if (!vx && !vy) return;
-      const sl = el.scrollLeft, st = el.scrollTop;
-      el.scrollLeft += vx;
-      el.scrollTop += vy;
-      if (el.scrollLeft !== sl || el.scrollTop !== st) move(last);
+      if (edgeScroll(el, last, dt, headerHRef.current, listWRef.current, cur.mode === "move")) move(last);
     };
     raf = requestAnimationFrame(tick);
     const up = () => {
@@ -1301,7 +1367,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   const linkDragging = !!linkDrag;
   useEffect(() => {
     if (!linkDragging) return;
+    let last: PointerEvent | null = null;
     const move = (ev: PointerEvent) => {
+      last = ev;
       const cur = linkDragLive.current;
       if (!cur) return;
       const p = toTimeline(ev.clientX, ev.clientY);
@@ -1325,9 +1393,21 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       const type: LinkType = l.side === "end" ? (toEnd ? FF : FS) : toEnd ? SF : SS;
       run((d) => addLink(d, l.source, targetId, type));
     };
+    // Near an edge of the view (or past it), keep scrolling, in any direction, so a task off
+    // screen can be reached; the dashed line and the target outline follow as it scrolls.
+    let raf = 0, then = performance.now();
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const dt = Math.min(150, now - then); // capped, so a stalled frame doesn't jump far
+      then = now;
+      const el = scrollRef.current;
+      if (el && last && edgeScroll(el, last, dt, headerHRef.current, listWRef.current, true)) move(last);
+    };
+    raf = requestAnimationFrame(tick);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
     return () => {
+      cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };
@@ -1398,7 +1478,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   }, [hasProject]);
 
   /** The inline field for whatever is being edited (name, owner or a column cell). */
-  const PLACEHOLDER: Record<EditMode, string> = { name: "Task name...", owner: "Owner...", start: "Start", duration: "Days", end: "End", progress: "%" };
+  const PLACEHOLDER: Record<EditMode, string> = { name: "Task name...", owner: "Owner...", start: "Start", duration: "Days", end: "End", progress: "%", variance: "" };
   const HINT: Record<EditMode, string> = {
     name: "Add dates with [start, end] or [start, days], e.g. [11/20, 5]",
     owner: "Who owns this task? Enter saves; leave empty to clear.",
@@ -1406,6 +1486,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     duration: "Length: 5 or 5d (days), 2w (weeks), 3m (months)",
     end: `Last day, e.g. ${formatDate(new Date(2026, 11, 5))} or Dec 5`,
     progress: "Percent done, 0–100",
+    variance: "",
   };
   const pickDate = (date: Date) => {
     const e = editing;
@@ -1646,7 +1727,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                       >
                         <button
                           type="button"
-                          className={`gd-dot${!isSummary && t.duration === 0 ? " ms" : ""}${dotPct(t.id, isSummary) >= 100 ? " done" : ""}`}
+                          className={`gd-dot${!isSummary && t.duration === 0 ? (t.pinned ? " ms pinned" : " ms") : ""}${dotPct(t.id, isSummary) >= 100 ? " done" : ""}`}
                           style={{ ["--p" as any]: `${dotPct(t.id, isSummary)}%` }}
                           aria-label={`Task colour: ${t.color ? COLOR_NAMES[t.color] : "Auto"}`}
                           onClick={() => setStripOpen(t.id)}
@@ -1708,6 +1789,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                       ["outdent", "Outdent (Shift+Tab)"],
                       ["indent", "Indent (Tab)"],
                       ["milestone", isSummary ? "A task with subtasks can't be a milestone" : t.duration === 0 ? "Make it a task" : "Make it a milestone"],
+                      ["pin", isSummary || t.duration !== 0 ? "Only a milestone can be pinned" : t.pinned ? "Unpin: let dependencies move it again" : "Pin to its date: dependencies can't push it"],
                       ["add", "New task below"],
                     ] as const).map(([a, title]) => (
                       <button
@@ -1716,8 +1798,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                         data-action={a}
                         title={title}
                         aria-label={title}
-                        className={a === "milestone" && !isSummary && t.duration === 0 ? "on" : undefined}
-                        disabled={a === "milestone" && isSummary}
+                        className={(a === "milestone" && !isSummary && t.duration === 0) || (a === "pin" && t.pinned) ? "on" : undefined}
+                        disabled={(a === "milestone" && isSummary) || (a === "pin" && (isSummary || t.duration !== 0))}
                         onClick={() => onMenu(a, t.id)}
                       >
                         <Icon name={a} />
@@ -1727,12 +1809,13 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                 </div>
                 {shownColumns.map((c) => {
                   const span = spanOf(project, t.id);
-                  const derived = isSummary && (c.id === "duration" || c.id === "end" || c.id === "progress"); // follows the subtasks
+                  const derived = c.id === "variance" || (isSummary && (c.id === "duration" || c.id === "end" || c.id === "progress")); // follows the subtasks (variance: worked out)
                   const text =
                     c.id === "start" ? shortDate(span.start)
                     : c.id === "end" ? shortDate(addDays(span.end, -1))
                     : c.id === "duration" ? (!isSummary && t.duration === 0 ? "◆" : `${inTaskRegion(project, t.id, () => workdaysBetween(span.start, span.end))}d`)
                     : c.id === "progress" ? `${Math.round(rollupProgress(project, t.id, progDrag) * 100)}%`
+                    : c.id === "variance" ? varianceText(endVariance(project, t.id))
                     : (t.owner ?? "");
                   return (
                     <div
@@ -1808,6 +1891,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
           ))}
           {regionShading}
           {holidayTagEls}
+          {ghostEls}
           {holTip && (
             <div key={holTip.n} className={`gd-hol-tip${holTip.below ? " below" : ""}`} style={{ left: holTip.x, top: holTip.y }} onAnimationEnd={() => setHolTip(null)}>
               {holTip.name}
@@ -1854,8 +1938,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
               <div
                 key={t.id}
                 data-bar-id={t.id}
-                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}${linkDrag?.target === t.id ? " link-target" : ""}${barDrag?.id === t.id && barDrag.mode === "resize-l" && edgeHolidays(project, t.id, shownSpan(project, t.id), -1).length ? " name-yields" : ""}`}
+                className={`gd-bar${isSummary ? " summary" : ""}${ms ? " milestone" : ""}${isSel(t.id) ? " selected" : ""}${linkDrag?.target === t.id ? " link-target" : ""}${crit?.critical.has(t.id) ? " critical" : ""}${ms && t.pinned ? ` pinned${pinOverrun(project, t.id) ? " overrun" : ""}` : ""}${barDrag?.id === t.id && barDrag.mode === "resize-l" && edgeHolidays(project, t.id, shownSpan(project, t.id), -1).length ? " name-yields" : ""}`}
                 style={{ left: b.left, top: b.top, width: b.width, height: BAR_H, ...cssColor(t.id) }}
+                data-tip={[ms && t.pinned ? pinNote(project, t.id) : undefined, crit && !isSummary ? slackNote(crit.slack.get(t.id)) : undefined, showBaseline ? varianceNote(endVariance(project, t.id)) : undefined].filter(Boolean).join(" · ") || undefined}
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
                 onPointerEnter={() => setHoverBar(t.id)}
@@ -1968,7 +2053,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
               return (
                 <g
                   key={l.id}
-                  className={`gd-link${hot.has(l.id) ? " hot" : ""}${endHover === l.id ? " ending" : ""}`}
+                  className={`gd-link${hot.has(l.id) ? " hot" : ""}${endHover === l.id ? " ending" : ""}${crit?.criticalLinks.has(l.id) ? " critical" : ""}`}
                   data-link-id={l.id}
                   // lit up: the full (done) colour of the gating task's bar
                   style={hot.has(l.id) ? ({ ["--hc" as string]: colorVar(colors.get(l.source) ?? "blue") } as React.CSSProperties) : undefined}
@@ -2069,7 +2154,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
 
       {rows.length === 0 && (
         <div className="gd-empty">
-          Click <b>+</b> next to “Task” to add your first task.
+          Click <b>+</b> next to “Tasks” to add your first task, or paste a list (⌘V) from your notes or a spreadsheet.
         </div>
       )}
     </div>
@@ -2234,6 +2319,36 @@ function labelWidth(text: string, bold: boolean): number {
   labelWidths.set(key, w);
   return w;
 }
+
+/**
+ * While dragging (a bar or a new link), scroll the timeline when the pointer is within EDGE px
+ * of its visible edge or past it: faster the deeper in, by time (not per frame), so it's the
+ * same speed at any frame rate. Returns whether it scrolled. `vertical`: up/down too.
+ */
+const EDGE = 40;
+function edgeScroll(el: HTMLElement, at: { clientX: number; clientY: number }, dt: number, headerH: number, listW: number, vertical: boolean): boolean {
+  const r = el.getBoundingClientRect();
+  const top = r.top + headerH, left = r.left + listW;
+  // 0.25 px/ms at the edge zone's inner side, up to 1.4 px/ms at the edge and beyond
+  const speed = (depth: number) => (0.25 + 1.15 * Math.min(1, Math.max(0, depth))) * dt;
+  const vx = at.clientX < left + EDGE ? -speed((left + EDGE - at.clientX) / EDGE) : at.clientX > r.right - EDGE ? speed((at.clientX - (r.right - EDGE)) / EDGE) : 0;
+  const vy = !vertical ? 0 : at.clientY < top + EDGE ? -speed((top + EDGE - at.clientY) / EDGE) : at.clientY > r.bottom - EDGE ? speed((at.clientY - (r.bottom - EDGE)) / EDGE) : 0;
+  if (!vx && !vy) return false;
+  const sl = el.scrollLeft, st = el.scrollTop;
+  el.scrollLeft += vx;
+  el.scrollTop += vy;
+  return el.scrollLeft !== sl || el.scrollTop !== st;
+}
+
+/** A pinned milestone's hover note: its date, and any overrun. */
+function pinNote(p: Project, id: Id): string {
+  const over = pinOverrun(p, id);
+  return `Pinned to ${formatDate(p.tasks[id].start)}${over ? `; the work before it runs ${over} working day${over === 1 ? "" : "s"} past it` : ""}`;
+}
+
+/** A bar's hover note while the critical path shows. */
+const slackNote = (s: number | undefined) =>
+  s === undefined || !Number.isFinite(s) ? undefined : s === 0 ? "Critical: a day late here is a day late at the end" : `${s} working day${s === 1 ? "" : "s"} of slack`;
 
 /** A link's drawn route: the line, its arrowhead, and the arrow's point (for the remove ✕). */
 type Route = { d: string; head: string; tip: Tip };

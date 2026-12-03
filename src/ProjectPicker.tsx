@@ -5,7 +5,8 @@ import type { Project } from "./data";
  * One control for the current project: the field shows its name (type to
  * rename; Enter or leaving the field saves), and the ▾ opens the project list
  * with "New project…" at the bottom. Choosing that empties the field for the
- * new name: Enter creates it, Escape cancels.
+ * new name: Enter creates it, Escape cancels; leaving the field creates it if a name was
+ * typed, else cancels. While naming, App fades the chart (onCreatingChange).
  */
 export function ProjectPicker(props: {
   projects: Project[];
@@ -13,8 +14,12 @@ export function ProjectPicker(props: {
   onSelect: (id: string) => void;
   onRename: (name: string) => void;
   onCreate: (name: string) => void;
+  onCreatingChange?: (creating: boolean) => void;
+  /** Deleted projects kept in the archive, newest first: listed at the bottom to restore. */
+  deleted?: { key: string; name: string; deletedAt: string }[];
+  onRestore?: (key: string) => void;
 }) {
-  const { projects, current, onSelect, onRename, onCreate } = props;
+  const { projects, current, onSelect, onRename, onCreate, onCreatingChange, deleted = [], onRestore } = props;
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [value, setValue] = useState(current?.name ?? "");
@@ -22,6 +27,8 @@ export function ProjectPicker(props: {
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const skipBlur = useRef(false);
+
+  useEffect(() => onCreatingChange?.(creating), [creating]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Show the current name whenever the project (or its name) changes.
   useEffect(() => {
@@ -108,6 +115,7 @@ export function ProjectPicker(props: {
         onKeyDown={onKeyDown}
         onBlur={() => {
           if (skipBlur.current) skipBlur.current = false;
+          else if (creating && !value.trim()) cancel(); // clicked away without naming it: no project
           else finish();
         }}
       />
@@ -152,6 +160,30 @@ export function ProjectPicker(props: {
             <span className="check">+</span>
             New project…
           </li>
+          {deleted.length > 0 && onRestore && (
+            <>
+              <li className="divider" role="separator" />
+              <li className="deleted-head" role="presentation">Recently deleted</li>
+              {deleted.slice(0, 10).map((d) => (
+                <li
+                  key={d.key}
+                  role="option"
+                  aria-selected={false}
+                  className="deleted"
+                  title={`Deleted ${new Date(d.deletedAt).toLocaleString()} · click to restore`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setOpen(false);
+                    onRestore(d.key);
+                  }}
+                >
+                  <span className="check">↺</span>
+                  {d.name}
+                  <span className="deleted-when">{new Date(d.deletedAt).toLocaleDateString()}</span>
+                </li>
+              ))}
+            </>
+          )}
         </ul>
       )}
     </div>

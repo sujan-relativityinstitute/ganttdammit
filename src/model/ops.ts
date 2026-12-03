@@ -1,4 +1,5 @@
 import { durationDays, type ParsedEntry } from "../entry/parseEntry";
+import type { OutlineRow } from "../entry/pasteOutline";
 import { newId } from "../data/types";
 import {
   childrenOf,
@@ -64,6 +65,8 @@ export function createTask(
     owner: null,
     color: null,
     region: null,
+    baseline: null,
+    pinned: false,
   });
   order.splice(index, 0, id);
   d.setOrder(order);
@@ -373,8 +376,20 @@ export function setMilestone(d: Draft, id: Id, on: boolean): OpResult {
   if (hasChildren(d.project, id)) return { error: "A task with subtasks can't be a milestone." };
   const t = d.task(id);
   if ((t.duration === 0) === on) return {};
-  d.updateTask(id, { duration: on ? 0 : 1 });
+  d.updateTask(id, { duration: on ? 0 : 1, ...(on ? {} : { pinned: false }) }); // only a milestone can be pinned
   return relax(d, [id]);
+}
+
+/**
+ * Pin a milestone to its date (dependencies can't push it; running past it shows as an
+ * overrun, schedule.pinOverrun), or unpin it (it's pushed as usual again).
+ */
+export function setPinned(d: Draft, id: Id, on: boolean): OpResult {
+  const t = d.task(id);
+  if (on && (t.duration !== 0 || hasChildren(d.project, id))) return { error: "Only a milestone can be pinned." };
+  if (t.pinned === on) return {};
+  d.updateTask(id, { pinned: on });
+  return on ? {} : enforce(d, [id]);
 }
 
 /** Set a plain task's progress (0..1, whole percents). Summaries roll up from their subtasks. */
@@ -581,7 +596,7 @@ export function pasteTasks(d: Draft, clip: Clip, afterId: Id | null): Id[] {
     const id = idMap.get(t.id)!;
     // A ticked summary's snapshot names the originals' ids: copies start without one.
     // Copies also go back to automatic colour, so they take on the colours of where they land.
-    d.putTask({ ...t, id, parentId: isRoot ? parent : idMap.get(t.parentId!)!, doneSnapshot: null, color: null });
+    d.putTask({ ...t, id, parentId: isRoot ? parent : idMap.get(t.parentId!)!, doneSnapshot: null, color: null, baseline: null }); // copies weren't in the baseline
     if (isRoot) {
       order.splice(at++, 0, id);
       roots.push(id);
@@ -595,4 +610,92 @@ export function pasteTasks(d: Draft, clip: Clip, afterId: Id | null): Id[] {
   }
   enforce(d, [...idMap.values()]);
   return roots;
+}
+
+// ---- paste-to-timeline ------------------------------------------------------------------
+
+/**
+ * Add a pasted outline (entry/pasteOutline.ts) as new tasks, in one go: right after
+ * `afterId` as its siblings, or at the end of the plan when null. Nesting follows the rows'
+ * levels; a row with rows under it becomes a group (its own dates don't apply).
+ *
+ * Dates, as when typing a list: a row with a start date goes there, unlinked; every other
+ * plain task is chained after the plain task before it in the paste (finish-to-start). The
+ * first one follows `afterId` (a group's last plain task), or the plan's last plain task
+ * when adding at the end; in an empty plan it starts today. Lengths and end dates apply as
+ * typed; otherwise the new-task length. Returns the new top-level ids.
+ */
+export function addOutline(d: Draft, rows: OutlineRow[], afterId: Id | null, today: Date = new Date()): Id[] {
+  if (!rows.length) return [];
+  const after = afterId && d.tasks[afterId] ? d.task(afterId) : null;
+  const parent = after ? after.parentId : null;
+  const order = siblings(d, parent);
+  let at = after ? order.indexOf(after.id) + 1 : order.length;
+  // what the first undated task follows
+  let prev: Id | null = null;
+  if (after) prev = leavesOf(d.project, after.id).pop() ?? null; // after a group: its last plain task
+  else {
+    const leaves: Id[] = [];
+    const walk = (p: Id | null) => {
+      for (const t of childrenOf(d.project, p)) hasChildren(d.project, t.id) ? walk(t.id) : leaves.push(t.id);
+    };
+    walk(null);
+    prev = leaves[leaves.length - 1] ?? null;
+  }
+  const ids = rows.map(() => newId());
+  const parents: (Id | null)[] = [];
+  const stack: Id[] = []; // the open group at each level
+  const roots: Id[] = [];
+  rows.forEach((r, i) => {
+    stack.length = r.level;
+    const pid = r.level ? stack[r.level - 1] : parent;
+    parents.push(pid);
+    stack[r.level] = ids[i];
+  });
+  const isGroup = (i: number) => rows[i + 1] !== undefined && rows[i + 1].level > rows[i].level;
+  const base = startOfDay(today);
+  rows.forEach((r, i) => {
+    const id = ids[i], pid = parents[i];
+    const start = inTaskRegion(d.project, pid, () => nextWorkday(startOfDay(r.entry.start ?? (prev ? spanOf(d.project, prev).end : base))));
+    d.putTask({
+      id, parentId: pid, text: r.entry.name || DEFAULT_TASK_NAME, start, planned: start, duration: newTaskDays,
+      progress: 0, progressBefore: null, doneSnapshot: null, sortOrder: 0, isOpen: true,
+      owner: r.owner ?? null, color: null, region: null, baseline: null, pinned: false,
+    });
+    if (pid === parent) {
+      order.splice(at++, 0, id);
+      roots.push(id);
+    } else d.setOrder([...siblings(d, pid).filter((x) => x !== id), id]);
+    if (isGroup(i)) return; // a group: its span comes from what's inside
+    if (!r.entry.error) {
+      const days = inTaskRegion(d.project, id, () => durationDays(r.entry, start));
+      if (days !== undefined) d.updateTask(id, { duration: days });
+      else if (r.entry.end && r.entry.end >= start) d.updateTask(id, { duration: inTaskRegion(d.project, id, () => workdaysThrough(start, r.entry.end!)) });
+    }
+    if (!r.entry.start && prev && d.tasks[prev] && !linkProblem(d.project, { source: prev, target: id, type: FS })) addLink(d, prev, id);
+    prev = id;
+  });
+  d.setOrder(order);
+  if (parent) d.updateTask(parent, { isOpen: true });
+  enforce(d, ids);
+  return roots;
+}
+
+// ---- baseline ---------------------------------------------------------------------------
+
+/** "Set baseline": every plain task's dates as they are now become the baseline (replacing any before). */
+export function setBaseline(d: Draft) {
+  for (const t of Object.values(d.tasks)) {
+    if (hasChildren(d.project, t.id)) {
+      if (t.baseline) d.updateTask(t.id, { baseline: null });
+      continue;
+    }
+    const s = spanOf(d.project, t.id);
+    if (t.baseline?.start.getTime() !== s.start.getTime() || t.baseline?.end.getTime() !== s.end.getTime()) d.updateTask(t.id, { baseline: { start: s.start, end: s.end } });
+  }
+}
+
+/** Forget the baseline. */
+export function clearBaseline(d: Draft) {
+  for (const t of Object.values(d.tasks)) if (t.baseline) d.updateTask(t.id, { baseline: null });
 }

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openStore, type Project, type ProjectStore } from "./data";
 import { openBundleFromFile, saveBlobToFile, saveBundleToFile } from "./data/files";
 import { Chart, type ChartApi, type ZoomLevel } from "./chart/Chart";
 import { columnWidth, zoomBy } from "./chart/scale";
-import { confirmDialog } from "./confirm";
+import { archiveProject, listArchived, pruneArchived, takeArchived } from "./data/archive";
 import { ProjectPicker } from "./ProjectPicker";
 import { Icon } from "./chart/icons";
 import { loadThemePref, useTheme } from "./theme";
@@ -38,6 +38,47 @@ function Brand() {
   );
 }
 
+/**
+ * Deleting a project: it fades back (like naming a new one) and this note, just under the
+ * Delete button, counts down. Undo (or ⌘Z / Ctrl+Z) keeps it; Escape, or the countdown
+ * running out, deletes it. Keys are caught before the chart sees them.
+ */
+const UNDO_SECONDS = 10;
+function DeleteCountdown({ name, x, onUndo, onDone }: { name: string; x: number; onUndo: () => void; onDone: () => void }) {
+  const [left, setLeft] = useState(UNDO_SECONDS);
+  useEffect(() => {
+    if (left <= 0) return onDone();
+    const t = window.setTimeout(() => setLeft((n) => n - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [left]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey : e.ctrlKey;
+      if (e.key === "Escape") onDone();
+      else if (mod && !e.shiftKey && e.key.toLowerCase() === "z") onUndo();
+      else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onUndo, onDone]);
+  const undoKey = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z";
+  return (
+    <div className="chart-note delete-note" role="status" style={{ left: x - 18 }}>
+      <span>
+        Deleting “{name}” in <b className="delete-note-count">{left}</b>
+      </span>
+      <button type="button" onClick={onUndo}>
+        Undo
+      </button>
+      <span className="delete-note-keys">
+        {undoKey} to undo · Esc to delete now
+      </span>
+    </div>
+  );
+}
+
 export default function App() {
   const [store, setStore] = useState<ProjectStore | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -68,7 +109,46 @@ export default function App() {
   const [dateFormat, setDateFormat] = useState(loadDateFormat);
   const [themePref, setThemePref] = useState(loadThemePref);
   useTheme(themePref);
-  const [view, setView] = useState(loadView); // View switches: gridlines, lighter bars on days off
+  const [view, setView] = useState(loadView);
+  const [naming, setNaming] = useState(false); // a new project's name is being typed
+  // The baseline (Baseline ▾): shown or not (remembered), and whether this project has one.
+  const [showBaseline, setShowBaseline] = useState(() => {
+    try {
+      return localStorage.getItem("gd.baseline") !== "off";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("gd.baseline", showBaseline ? "on" : "off");
+    } catch {
+      /* not remembered */
+    }
+  }, [showBaseline]);
+  const [hasBase, setHasBase] = useState(false);
+  // The critical path highlight (toolbar toggle), remembered in this browser.
+  const [showCritical, setShowCritical] = useState(() => {
+    try {
+      return localStorage.getItem("gd.critical") === "on";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("gd.critical", showCritical ? "on" : "off");
+    } catch {
+      /* not remembered */
+    }
+  }, [showCritical]);
+  const [namingX, setNamingX] = useState(0); // the middle of the name field, for the hint's arrow
+  useLayoutEffect(() => {
+    if (!naming) return;
+    const field = document.querySelector(".project-picker input")?.getBoundingClientRect();
+    const main = document.querySelector("main.chart")?.getBoundingClientRect();
+    if (field && main) setNamingX(field.left + field.width / 2 - main.left);
+  }, [naming]); // View switches: gridlines, lighter bars on days off
   const [error, setError] = useState<string | null>(null);
   const [chartApi, setChartApi] = useState<ChartApi | null>(null);
   const [history, setHistory] = useState({ canUndo: false, canRedo: false });
@@ -101,6 +181,9 @@ export default function App() {
       .then(async (s) => {
         setStore(s);
         await refresh(s);
+        // A copy archived for a deletion that never finished (the page closed mid-countdown) isn't needed.
+        pruneArchived(new Set((await s.listProjects()).map((p) => p.id)));
+        setArchived(listArchived());
       })
       .catch(report);
   }, [refresh, report]);
@@ -115,6 +198,7 @@ export default function App() {
 
   const onCreate = (name: string) =>
     run(async (s) => {
+      await finishDelete(s);
       const p = await s.createProject(name);
       await refresh(s, p.id);
     })();
@@ -127,12 +211,64 @@ export default function App() {
     await refresh(store, current.id);
   };
 
-  const onDelete = run(async (s) => {
-    if (!current) return;
-    if (!(await confirmDialog(`Delete "${current.name}" and all its tasks?`))) return;
-    await s.deleteProject(current.id);
+  // Deleting a project: no question first. Its project file is archived straight away
+  // (data/archive.ts), the project fades back and a countdown under the Delete button offers
+  // Undo; when it runs out (or Escape) the project is removed. It stays restorable from the
+  // list's "Recently deleted". Anything else that changes project finishes the deletion first.
+  const [archived, setArchived] = useState(listArchived);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string; x: number } | null>(null);
+  // The archived copy for the pending deletion: its key once saved, or null if it couldn't be.
+  // Nothing is ever deleted before this has resolved to a key.
+  const archiving = useRef<Promise<string | null> | null>(null);
+  const deleteBtn = useRef<HTMLButtonElement>(null);
+  const finishDelete = async (s: ProjectStore) => {
+    const p = pendingDelete;
+    if (!p) return;
+    setPendingDelete(null);
+    const key = await archiving.current;
+    archiving.current = null;
+    if (!key) return; // no copy kept: leave it be (the error was shown)
+    await s.deleteProject(p.id);
     await refresh(s);
+  };
+  const onDelete = run(async (s) => {
+    if (!current || pendingDelete) return;
+    const { id, name } = current;
+    // Fade and count down at once (so a quick ⌘Z reaches Undo), saving the copy meanwhile.
+    const b = deleteBtn.current?.getBoundingClientRect(), main = document.querySelector("main.chart")?.getBoundingClientRect();
+    setPendingDelete({ id, name, x: b && main ? b.left + b.width / 2 - main.left : 200 });
+    archiving.current = s.exportProject(id).then(archiveProject, () => null);
+    const key = await archiving.current;
+    setArchived(listArchived());
+    if (!key) {
+      setPendingDelete((p) => (p?.id === id ? null : p));
+      throw new Error(`Couldn't keep a copy of "${name}" (browser storage is full), so it wasn't deleted. Export it as a project file first.`);
+    }
   });
+  const undoDelete = () => {
+    if (!pendingDelete) return;
+    setPendingDelete(null);
+    const pending = archiving.current;
+    archiving.current = null;
+    void pending?.then((key) => {
+      if (key) takeArchived(key); // still here: no need to keep the copy
+      setArchived(listArchived());
+    });
+  };
+  const restore = (key: string) =>
+    run(async (s) => {
+      await finishDelete(s);
+      const bundle = takeArchived(key);
+      setArchived(listArchived());
+      if (!bundle) return;
+      const p = await s.importProject(bundle);
+      await refresh(s, p.id);
+    })();
+  const selectProject = (id: string) =>
+    run(async (s) => {
+      await finishDelete(s);
+      setCurrentId(id);
+    })();
 
   const onExport = run(async (s) => {
     if (current) await saveBundleToFile(await s.exportProject(current.id));
@@ -153,12 +289,13 @@ export default function App() {
   const onImport = run(async (s) => {
     const bundle = await openBundleFromFile();
     if (!bundle) return;
+    await finishDelete(s);
     const p = await s.importProject(bundle);
     await refresh(s, p.id);
   });
 
   return (
-    <div className={`app${view.gridlines ? "" : " no-grid"}${view.fadeDaysOff ? "" : " no-fade"}${view.ownerPills ? "" : " no-owners"}${view.holidayNames ? "" : " no-holnames"}`}>
+    <div className={`app${view.gridlines ? "" : " no-grid"}${view.fadeDaysOff ? "" : " no-fade"}${view.ownerPills ? "" : " no-owners"}${view.holidayNames ? "" : " no-holnames"}${showCritical ? " show-critical" : ""}${showBaseline ? " show-baseline" : ""}`}>
       <Tooltips />
       <header className="toolbar">
         <Brand />
@@ -166,11 +303,14 @@ export default function App() {
         <ProjectPicker
           projects={projects}
           current={current}
-          onSelect={setCurrentId}
+          onSelect={selectProject}
           onRename={onRename}
           onCreate={onCreate}
+          onCreatingChange={setNaming}
+          deleted={archived}
+          onRestore={restore}
         />
-        <button onClick={onDelete} disabled={!current}>Delete</button>
+        <button ref={deleteBtn} onClick={onDelete} disabled={!current || !!pendingDelete}>Delete</button>
         <span className="sep" />
         <button
           className="icon-btn"
@@ -195,6 +335,33 @@ export default function App() {
         <span className="sep" />
         <button onClick={onImport}>Import…</button>
         <ExportMenu disabled={!current} onPng={onExportImage("png")} onPdf={onExportImage("pdf")} onFile={onExport} />
+        {/* plan analysis: its own group, apart from the scale on the right */}
+        <span className="sep" />
+        <BaselineMenu
+          disabled={!current || !chartApi}
+          shown={showBaseline}
+          has={hasBase}
+          onOpen={() => setHasBase(!!chartApi?.hasBaseline())}
+          onSet={() => {
+            chartApi?.setBaseline();
+            setHasBase(true);
+            setShowBaseline(true);
+          }}
+          onToggle={() => setShowBaseline((v) => !v)}
+          onClear={() => {
+            chartApi?.clearBaseline();
+            setHasBase(false);
+          }}
+        />
+        <button
+          type="button"
+          className={`crit-toggle${showCritical ? " on" : ""}`}
+          aria-pressed={showCritical}
+          title={showCritical ? "Hide the critical path" : "Show the critical path: the tasks that drive the end date"}
+          onClick={() => setShowCritical((v) => !v)}
+        >
+          Critical path
+        </button>
         <span className="spacer" />
         {/* the scale, used all the time, nearer the work; Settings in the corner */}
         <div className="zoom-control">
@@ -227,12 +394,34 @@ export default function App() {
         </div>
       )}
 
-      <main className="chart">
+      {/* While a new project is being named, or the current one is being deleted, it fades back and can't be edited. */}
+      <main className={`chart${naming || pendingDelete ? " naming" : ""}`}>
+        {pendingDelete && store && (
+          <DeleteCountdown
+            key={`delete-${pendingDelete.id}`}
+            name={pendingDelete.name}
+            x={pendingDelete.x}
+            onUndo={undoDelete}
+            onDone={() => void finishDelete(store).catch(report)}
+          />
+        )}
+        {naming && (
+          // under the name field, from its middle, with an arrow up to it
+          <div className="chart-note naming-hint" style={{ left: namingX - 7 }}>
+            <svg width="14" height="26" viewBox="0 0 14 26" aria-hidden="true">
+              <path d="M7 25V3M2.5 7.5 7 3l4.5 4.5" />
+            </svg>
+            <span>New project: type a name, Enter to create · Esc to cancel</span>
+          </div>
+        )}
         {store && currentId && calendar ? (
           <Chart
             key={currentId}
             store={store}
             projectId={currentId}
+            showCritical={showCritical}
+            showBaseline={showBaseline}
+            onBaseline={setHasBase}
             zoomLevel={zoom}
             zoomValue={zoomValue}
             onPinch={onPinch}
@@ -255,6 +444,64 @@ export default function App() {
 }
 
 /** Export: a small menu under the button, PNG and PDF of the chart, or the project file. */
+/**
+ * Baseline ▾: save today's plan as the baseline (or again, replacing it), show or hide it
+ * (grey ghost bars at the baseline dates; see Chart), or forget it.
+ */
+function BaselineMenu({ disabled, shown, has, onOpen, onSet, onToggle, onClear }: { disabled: boolean; shown: boolean; has: boolean; onOpen: () => void; onSet: () => void; onToggle: () => void; onClear: () => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  const pick = (fn: () => void) => () => {
+    setOpen(false);
+    fn();
+  };
+  return (
+    <div className="export" ref={root}>
+      <button
+        type="button"
+        className={`baseline-btn${shown && has ? " on" : ""}`}
+        disabled={disabled}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => {
+          if (!open) onOpen();
+          setOpen((v) => !v);
+        }}
+      >
+        Baseline ▾
+      </button>
+      {open && (
+        <div className="export-menu" role="menu" aria-label="Baseline">
+          {has && (
+            <button type="button" role="menuitemcheckbox" aria-checked={shown} onClick={pick(onToggle)}>
+              {shown ? "✓ " : ""}Show baseline<span>grey bars at the baseline dates</span>
+            </button>
+          )}
+          <button type="button" role="menuitem" onClick={pick(onSet)}>
+            {has ? "Set again" : "Set baseline"}<span>{has ? "replace it with today's plan" : "save today's plan to compare against"}</span>
+          </button>
+          {has && (
+            <button type="button" role="menuitem" onClick={pick(onClear)}>
+              Clear baseline<span>forget it (⌘Z brings it back)</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ExportMenu({ disabled, onPng, onPdf, onFile }: { disabled: boolean; onPng: () => void; onPdf: () => void; onFile: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);

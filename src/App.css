@@ -41,6 +41,7 @@
   --grid: #eef1f4;
   --weekend: #f8f9fb;
   --today: #ee6232; /* sunset orange, like the logo: today's chip and column */
+  --critical: #d92d43; /* the critical path: an outline round critical bars, and their links */
   --sunset-a: #ff8a3d; /* the logo's gradient: chosen Day/Week/Month, the zoom slider's filled part */
   --sunset-b: #e8384f;
   --sel: #eaf1ff;
@@ -92,6 +93,8 @@
     --grid: #1e242c;
     --weekend: #131920;
     --today: #f2733f;
+  --critical: #ff5a6e;
+    --critical: #ff5a6e;
     --sunset-a: #ff8a3d;
     --sunset-b: #e8384f;
     --sel: #182a45;
@@ -254,6 +257,15 @@ html, body, #root { height: 100%; margin: 0; }
 }
 
 .chart { flex: 1; min-height: 0; position: relative; }
+.chart > :not(.chart-note) { transition: opacity 0.15s; }
+.chart.naming > :not(.chart-note) { opacity: 0.1; pointer-events: none; }
+.naming-hint {
+  position: absolute; top: 4px; z-index: 5; pointer-events: none;
+  display: flex; align-items: flex-end; gap: 6px;
+  font-size: 13px; color: var(--muted); white-space: nowrap;
+}
+.naming-hint svg { flex: none; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.naming-hint span { line-height: 16px; transform: translateY(2px); }
 .loading { padding: 24px; color: var(--muted); }
 
 /* Preferences: ⚙ button + panel (categories left, switching on hover; settings right) */
@@ -375,3 +387,36 @@ html, body, #root { height: 100%; margin: 0; }
 .toolbar .export-menu button:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
 .export-menu button span { font-size: 11px; color: var(--muted); }
 .export-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--border); }
+
+/* Deleting a project: the countdown, just under the Delete button, pointing up at it (App's DeleteCountdown) */
+.delete-note {
+  position: absolute; top: 10px; z-index: 6;
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; border-radius: 8px;
+  background: var(--toast-bg); color: var(--toast-fg); font-size: 13px; box-shadow: 0 6px 18px var(--shadow);
+  white-space: nowrap;
+}
+.delete-note::before { /* the point, up to the Delete button */
+  content: ""; position: absolute; left: 12px; bottom: 100%;
+  border: 6px solid transparent; border-bottom-color: var(--toast-bg);
+}
+.delete-note-count { display: inline-block; min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
+.delete-note-keys { opacity: 0.7; font-size: 12px; }
+.delete-note button {
+  padding: 3px 12px; border-radius: 6px; border: 0; background: var(--toast-fg); color: var(--toast-bg);
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.delete-note button:hover { opacity: 0.9; }
+.project-menu .deleted-head { padding: 4px 10px 2px; font-size: 11px; color: var(--muted); cursor: default; }
+.project-menu li.deleted { color: var(--muted); }
+.project-menu .deleted-when { margin-left: auto; padding-left: 12px; font-size: 11px; opacity: 0.8; }
+.project-menu li.deleted:hover { background: var(--toolbar-bg); }
+
+/* Toolbar: Critical path on / off */
+.toolbar .crit-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.toolbar .crit-toggle::before {
+  content: ""; width: 10px; height: 10px; border-radius: 3px; box-sizing: border-box;
+  border: 2px solid var(--critical); opacity: 0.55;
+}
+.toolbar .crit-toggle.on { border-color: var(--critical); color: var(--critical); font-weight: 600; }
+.toolbar .crit-toggle.on::before { background: var(--critical); opacity: 1; }
+.toolbar .baseline-btn.on { border-color: var(--muted); font-weight: 600; }

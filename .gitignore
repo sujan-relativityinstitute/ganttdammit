@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# exported test images and PDFs (regenerated as needed; contain test project content)
+RESULTS/
+
+# product and market research docs (kept local for now)
+PRODUCT/

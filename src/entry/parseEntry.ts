@@ -19,8 +19,11 @@ import { dayFirst } from "./dateFormat";
  *   Exception: a trailing 4-digit number is read as a year ("[Nov 20, 2026]").
  * - Dates: 11/20/26, 11/20/2026, 11/20, 2026-11-20, 20 Nov, Nov 20, 20 November 2026,
  *   Nov 20 2026, 20nov, today, tomorrow, yesterday. Numeric dates are month/day (US).
- * - No year: current year, unless that lands more than 90 days in the past, then next year
- *   (so typing "1/5" in late November means January of next year).
+ * - No year: for a task being created, the next time that date comes round, today
+ *   included (typed in December, "9/12" means next September); editing an existing
+ *   task, the year closest to its current date (parseEntry's `near`). An end date with no year goes with the start date
+ *   ("[12/28, 1/5]" ends in January after it; see parseSecond). Editing a date cell is different: there a
+ *   yearless date takes the year nearest the date it replaces (parseDate's `near`).
  */
 
 export interface ParsedEntry {
@@ -62,17 +65,35 @@ function monthIndex(word: string): number {
   });
 }
 
-function makeDate(year: number | null, month: number, day: number, today: Date): Date | null {
-  const explicitYear = year !== null;
-  let y = year ?? today.getFullYear();
-  if (y < 100) y += 2000;
-  const d = new Date(y, month, day);
-  if (d.getMonth() !== month || d.getDate() !== day) return null; // e.g. 2/30
-  if (!explicitYear && daysBetween(d, today) > 90) d.setFullYear(y + 1);
-  return d;
+function makeDate(year: number | null, month: number, day: number, today: Date, near?: Date): Date | null {
+  if (year !== null) {
+    const y = year < 100 ? year + 2000 : year;
+    const d = new Date(y, month, day);
+    return d.getMonth() !== month || d.getDate() !== day ? null : d; // e.g. 2/30
+  }
+  // No year. Near a date (editing one): whichever year lands closest to it.
+  if (near) {
+    let best: Date | null = null;
+    for (const y of [near.getFullYear() - 1, near.getFullYear(), near.getFullYear() + 1]) {
+      const d = new Date(y, month, day);
+      if (d.getMonth() !== month || d.getDate() !== day) continue;
+      if (!best || Math.abs(daysBetween(d, near)) < Math.abs(daysBetween(best, near))) best = d;
+    }
+    return best;
+  }
+  // Otherwise the next time it comes round, from `today` on (Feb 29: the next leap year).
+  for (let y = today.getFullYear(), n = 0; n < 9; y++, n++) {
+    const d = new Date(y, month, day);
+    if (d.getMonth() === month && d.getDate() === day && d >= today) return d;
+  }
+  return null;
 }
 
-export function parseDate(raw: string, today: Date = new Date()): Date | null {
+/**
+ * A typed date, or null. With no year it's the next one from `today` on, or, given `near`
+ * (a date being edited), the one closest to it.
+ */
+export function parseDate(raw: string, today: Date = new Date(), near?: Date): Date | null {
   const s = raw
     .trim()
     .toLowerCase()
@@ -89,24 +110,24 @@ export function parseDate(raw: string, today: Date = new Date()): Date | null {
 
   // 2026-11-20
   if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)))
-    return makeDate(+m[1], +m[2] - 1, +m[3], t0);
+    return makeDate(+m[1], +m[2] - 1, +m[3], t0, near);
 
   // 11/20, 11/20/26, 11-20-2026, 11.20.26  (month first; day first in a day-first date format)
   if ((m = s.match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/)))
     return dayFirst()
-      ? makeDate(m[3] ? +m[3] : null, +m[2] - 1, +m[1], t0)
-      : makeDate(m[3] ? +m[3] : null, +m[1] - 1, +m[2], t0);
+      ? makeDate(m[3] ? +m[3] : null, +m[2] - 1, +m[1], t0, near)
+      : makeDate(m[3] ? +m[3] : null, +m[1] - 1, +m[2], t0, near);
 
   // 20 nov, 20nov, 20 november 2026, 20-nov-26
   if ((m = s.match(/^(\d{1,2})[ -]?([a-z]+)\.?(?:[ ,-]+(\d{2}|\d{4}))?$/))) {
     const mi = monthIndex(m[2]);
-    if (mi >= 0) return makeDate(m[3] ? +m[3] : null, mi, +m[1], t0);
+    if (mi >= 0) return makeDate(m[3] ? +m[3] : null, mi, +m[1], t0, near);
   }
 
   // nov 20, nov 20 2026, november 20, 2026
   if ((m = s.match(/^([a-z]+)\.?[ -]?(\d{1,2})(?:[ ,-]+(\d{2}|\d{4}))?$/))) {
     const mi = monthIndex(m[1]);
-    if (mi >= 0) return makeDate(m[3] ? +m[3] : null, mi, +m[2], t0);
+    if (mi >= 0) return makeDate(m[3] ? +m[3] : null, mi, +m[2], t0, near);
   }
 
   return null;
@@ -162,15 +183,22 @@ export function durationDays(p: Pick<ParsedEntry, "duration" | "weeks" | "months
 
 type Second = { end: Date } | Pick<ParsedEntry, "duration" | "weeks" | "months"> | null;
 
-function parseSecond(raw: string, today: Date): Second | "bad" {
+function parseSecond(raw: string, today: Date, start?: Date): Second | "bad" {
   if (!raw.trim()) return null;
   // Looks like a length ("5", "2w", "3m")? Then it must be a valid one (0 isn't).
   if ((parseMonths(raw) ?? parseWeeks(raw) ?? parseDuration(raw)) !== null) return parseLength(raw) ?? "bad";
-  const d = parseDate(raw, today);
+  // A yearless end date goes with the start: the year that lands it from a month before the
+  // start to 11 months after ("[12/28, 1/5]" ends in January; "[11/24, 11/20]" is still a typo).
+  const d = parseDate(raw, today, start ? new Date(start.getFullYear(), start.getMonth(), start.getDate() + 150) : undefined);
   return d ? { end: d } : "bad";
 }
 
-export function parseEntry(input: string, today: Date = new Date()): ParsedEntry {
+/**
+ * `near`: set when the entry edits an existing task (its current start). Then a yearless
+ * start date takes the year closest to it, as in a date cell; the "next time it comes
+ * round" rule is only for a task being created.
+ */
+export function parseEntry(input: string, today: Date = new Date(), near?: Date): ParsedEntry {
   const open = input.indexOf("[");
   const close = open >= 0 ? input.indexOf("]", open) : -1;
   const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -205,9 +233,9 @@ export function parseEntry(input: string, today: Date = new Date()): ParsedEntry
   ];
 
   for (const [a, b] of splits) {
-    const start = a.trim() ? parseDate(a, today) : undefined;
+    const start = a.trim() ? parseDate(a, today, near) : undefined;
     if (start === null) continue;
-    const second = parseSecond(b, today);
+    const second = parseSecond(b, today, start);
     if (second === "bad") continue;
     if (start && second && "end" in second && second.end < start)
       return { name, error: "End date is before start date" };
@@ -216,6 +244,6 @@ export function parseEntry(input: string, today: Date = new Date()): ParsedEntry
 
   // Report against the most likely intended split: first separator found.
   const [a, b] = splits.find((s) => s !== whole) ?? whole;
-  if (a.trim() && !parseDate(a, today)) return { name, error: `Can't read date "${a.trim()}"` };
+  if (a.trim() && !parseDate(a, today, near)) return { name, error: `Can't read date "${a.trim()}"` };
   return { name, error: `Can't read "${b.trim()}" as an end date or a length (5, 5d, 2w, 3m)` };
 }

@@ -1,4 +1,4 @@
-import { inRegion, workEnd } from "./calendar";
+import { inRegion, isOtherRegion, regionName, workEnd } from "./calendar";
 /**
  * In-memory project model. Pure TypeScript: no UI, no library.
  *
@@ -121,6 +121,17 @@ export function regionOf(p: Project, id: Id | null): string | null {
     if (t.region) return t.region;
   return null;
 }
+/**
+ * Whether the plan uses regions at all: some group is set to a region other than the default.
+ * Until then region names stay out of the way (timeline names, exports).
+ */
+export const usesRegions = (p: Project) => Object.values(p.tasks).some((t) => isOtherRegion(t.region));
+/** A group's name with its region after it, "Assembly (TW)", when `on` (see usesRegions); plain tasks keep their name. */
+export const nameWithRegion = (p: Project, id: Id, on: boolean): string => {
+  const t = p.tasks[id];
+  if (!t) return "";
+  return on && hasChildren(p, id) ? `${t.text} (${regionName(regionOf(p, id))})` : t.text;
+};
 /** Run date maths for task `id` in its own region (calendar.ts). */
 export const inTaskRegion = <T,>(p: Project, id: Id | null, fn: () => T): T => inRegion(regionOf(p, id), fn);
 

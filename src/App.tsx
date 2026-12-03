@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openStore, type Project, type ProjectStore } from "./data";
-import { openBundleFromFile, saveBundleToFile } from "./data/files";
+import { openBundleFromFile, saveBlobToFile, saveBundleToFile } from "./data/files";
 import { Chart, type ChartApi, type ZoomLevel } from "./chart/Chart";
 import { columnWidth, zoomBy } from "./chart/scale";
 import { confirmDialog } from "./confirm";
@@ -11,7 +11,7 @@ import { Tooltips } from "./Tooltips";
 import { Preferences, loadInsertKey, loadNewTaskDays, loadUndoLevels, loadDateFormat, loadProgressStep, loadView } from "./Preferences";
 import { useProjectCalendar } from "./projectCalendar";
 import "./App.css";
-import logo from "../logo.svg";
+import { LOGO, logoUrl, wordmark } from "./brand";
 
 const ZOOM_KEY = "gd.zoom";
 function savedZoom(): { level: ZoomLevel; value: number } {
@@ -25,15 +25,12 @@ function savedZoom(): { level: ZoomLevel; value: number } {
   return { level: "day", value: 50 };
 }
 
-/** Logo with the name in tiny mono type under it, stretched to 130% of the circle's width. */
-const LOGO = 40; // circle diameter, px; the wordmark is derived from it
+/** Logo with the name in tiny mono type under it (brand.ts). */
 function Brand() {
-  const w = Math.round(LOGO * 1.3); // wordmark width: 130% of the circle
-  const size = (LOGO * 6.5) / 28; // font size grows with the width, so the letters keep their shape
-  const h = Math.ceil(size * 1.2);
+  const { w, size, h } = wordmark();
   return (
     <div className="brand" title="GanttDammit" aria-label="GanttDammit">
-      <img src={logo} width={LOGO} height={LOGO} alt="" />
+      <img src={logoUrl} width={LOGO} height={LOGO} alt="" />
       <svg className="wordmark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
         <text x="0" y={size} fontSize={size} textLength={w} lengthAdjust="spacingAndGlyphs">GanttDammit</text>
       </svg>
@@ -140,6 +137,18 @@ export default function App() {
   const onExport = run(async (s) => {
     if (current) await saveBundleToFile(await s.exportProject(current.id));
   });
+  // PNG / PDF: the chart drawn for a slide or a page (Chart's exportImage).
+  const onExportImage = (format: "png" | "pdf") => async () => {
+    if (!current || !chartApi) return;
+    try {
+      const blob = await chartApi.exportImage(format, current.name);
+      if (!blob) return;
+      const base = current.name.replace(/[^\w\- ]+/g, "_") || "project";
+      await saveBlobToFile(blob, `${base}.${format}`, format === "png" ? { name: "PNG image", ext: "png" } : { name: "PDF", ext: "pdf" });
+    } catch (e) {
+      report(e);
+    }
+  };
 
   const onImport = run(async (s) => {
     const bundle = await openBundleFromFile();
@@ -149,7 +158,7 @@ export default function App() {
   });
 
   return (
-    <div className={`app${view.gridlines ? "" : " no-grid"}${view.fadeDaysOff ? "" : " no-fade"}${view.ownerPills ? "" : " no-owners"}`}>
+    <div className={`app${view.gridlines ? "" : " no-grid"}${view.fadeDaysOff ? "" : " no-fade"}${view.ownerPills ? "" : " no-owners"}${view.holidayNames ? "" : " no-holnames"}`}>
       <Tooltips />
       <header className="toolbar">
         <Brand />
@@ -185,10 +194,9 @@ export default function App() {
         </button>
         <span className="sep" />
         <button onClick={onImport}>Import…</button>
-        <button onClick={onExport} disabled={!current}>Export…</button>
+        <ExportMenu disabled={!current} onPng={onExportImage("png")} onPdf={onExportImage("pdf")} onFile={onExport} />
         <span className="spacer" />
-        <Preferences calendar={calendar} onCalendar={setCalendar} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} dateFormat={dateFormat} onDateFormat={setDateFormat} theme={themePref} onTheme={setThemePref} />
-
+        {/* the scale, used all the time, nearer the work; Settings in the corner */}
         <div className="zoom-control">
           <div className="zoom" role="group" aria-label="Timeline scale">
             {(["day", "week", "month"] as const).map((z) => (
@@ -209,6 +217,7 @@ export default function App() {
             onChange={(e) => setZoomValue(Number(e.target.value))}
           />
         </div>
+        <Preferences calendar={calendar} onCalendar={setCalendar} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} dateFormat={dateFormat} onDateFormat={setDateFormat} theme={themePref} onTheme={setThemePref} />
       </header>
 
       {error && (
@@ -241,6 +250,49 @@ export default function App() {
           <p className="loading">Loading…</p>
         )}
       </main>
+    </div>
+  );
+}
+
+/** Export: a small menu under the button, PNG and PDF of the chart, or the project file. */
+function ExportMenu({ disabled, onPng, onPdf, onFile }: { disabled: boolean; onPng: () => void; onPdf: () => void; onFile: () => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  const pick = (fn: () => void) => () => {
+    setOpen(false);
+    fn();
+  };
+  return (
+    <div className="export" ref={root}>
+      <button type="button" disabled={disabled} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((v) => !v)}>
+        Export…
+      </button>
+      {open && (
+        <div className="export-menu" role="menu" aria-label="Export">
+          {/* the whole project first (the only export that can come back in), then pictures of it */}
+          <button type="button" role="menuitem" onClick={pick(onFile)}>
+            Project file<span>.gantt.json, to import later</span>
+          </button>
+          <hr role="separator" />
+          <button type="button" role="menuitem" onClick={pick(onPng)}>
+            PNG image<span>for slides</span>
+          </button>
+          <button type="button" role="menuitem" onClick={pick(onPdf)}>
+            PDF<span>to send or print</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

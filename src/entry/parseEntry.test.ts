@@ -6,7 +6,7 @@ import { DEFAULT_WORK_WEEK, setWorkWeek } from "../model/calendar";
 // These tests count calendar days: every day is a working day here.
 beforeEach(() => setWorkWeek([true, true, true, true, true, true, true]));
 
-const TODAY = new Date(2026, 10, 27, 15, 30); // Fri 27 Nov 2026, mid-afternoon
+const TODAY = new Date(2026, 10, 15, 15, 30); // Sun 15 Nov 2026, mid-afternoon
 const d = (y: number, m: number, day: number) => new Date(y, m - 1, day);
 
 describe("parseDate", () => {
@@ -24,15 +24,24 @@ describe("parseDate", () => {
     ["November 20, 2026", d(2026, 11, 20)],
     ["Dec 1st", d(2026, 12, 1)],
     ["sept 3 27", d(2027, 9, 3)],
-    ["today", d(2026, 11, 27)],
-    ["tomorrow", d(2026, 11, 28)],
+    ["today", d(2026, 11, 15)],
+    ["tomorrow", d(2026, 11, 16)],
   ])("%s", (input, expected) => {
     expect(parseDate(input, TODAY)).toEqual(expected);
   });
 
-  it("rolls a yearless date >90 days in the past into next year", () => {
+  it("a yearless date is the next one from today on", () => {
     expect(parseDate("1/5", TODAY)).toEqual(d(2027, 1, 5));
-    expect(parseDate("Sep 1", TODAY)).toEqual(d(2026, 9, 1)); // 87 days ago: stays
+    expect(parseDate("Sep 12", TODAY)).toEqual(d(2027, 9, 12)); // already past this year: next year
+    expect(parseDate("11/14", TODAY)).toEqual(d(2027, 11, 14)); // yesterday: next year
+    expect(parseDate("11/15", TODAY)).toEqual(d(2026, 11, 15)); // today counts
+    expect(parseDate("2/29", TODAY)).toEqual(d(2028, 2, 29)); // the next leap day
+  });
+
+  it("editing a date (near): a yearless date takes the year closest to the old one", () => {
+    expect(parseDate("Sep 12", TODAY, d(2026, 9, 10))).toEqual(d(2026, 9, 12)); // re-saving a past date keeps it
+    expect(parseDate("1/3", TODAY, d(2026, 12, 30))).toEqual(d(2027, 1, 3));
+    expect(parseDate("12/30", TODAY, d(2027, 1, 2))).toEqual(d(2026, 12, 30));
   });
 
   it.each(["2/30", "13/1", "hello", "5", "Nov", ""])("rejects %j", (input) => {
@@ -160,5 +169,23 @@ describe("milestones and bare lengths", () => {
   it("a lone length in brackets keeps the start", () => {
     expect(parseEntry("Build [3]", TODAY)).toEqual({ name: "Build", duration: 3 });
     expect(parseEntry("QA [2w]", TODAY)).toEqual({ name: "QA", weeks: 2 });
+  });
+});
+
+describe("yearless end dates go with the start", () => {
+  it("crossing the new year", () => {
+    expect(parseEntry("A [12/28, 1/5]", TODAY)).toEqual({ name: "A", start: d(2026, 12, 28), end: d(2027, 1, 5) });
+  });
+  it("a start next year takes its end along", () => {
+    expect(parseEntry("A [9/12, 9/20]", TODAY)).toEqual({ name: "A", start: d(2027, 9, 12), end: d(2027, 9, 20) });
+  });
+  it("an end a little before the start is still an error, not a year-long task", () => {
+    expect(parseEntry("A [11/24, 11/20]", TODAY).error).toMatch(/before start/);
+  });
+  it("[9/12, 10]: next September, 10 days", () => {
+    expect(parseEntry("A [9/12,10]", TODAY)).toEqual({ name: "A", start: d(2027, 9, 12), duration: 10 });
+  });
+  it("editing an existing task (near its start): the nearest year, not next year", () => {
+    expect(parseEntry("A [9/12, 10]", TODAY, d(2026, 9, 1))).toEqual({ name: "A", start: d(2026, 9, 12), duration: 10 });
   });
 });

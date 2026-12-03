@@ -149,6 +149,8 @@ export function inRegion<T>(id: string | null | undefined, fn: () => T): T {
 }
 /** How many regions the calendar has (region UI only shows once there are two). */
 export const regionCount = () => cals.size;
+/** A region that exists and isn't the default one (the first). */
+export const isOtherRegion = (id: string | null | undefined) => !!id && cals.has(id) && id !== cals.keys().next().value;
 export const regionName = (id: string | null | undefined) => names.get((id && cals.has(id) ? id : null) ?? [...cals.keys()][0]) ?? "";
 
 /** Set the default region's working week (tests; the app sets whole calendars). */

@@ -18,8 +18,8 @@ const COG = (() => {
 const DAYS: [number, string][] = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [0, "Sun"]];
 
 /** View switches, each on by default and remembered in this browser. */
-export type ViewOption = "gridlines" | "fadeDaysOff" | "ownerPills";
-const VIEW_KEYS: Record<ViewOption, string> = { gridlines: "gd.gridlines", fadeDaysOff: "gd.fadeDaysOff", ownerPills: "gd.ownerPills" };
+export type ViewOption = "gridlines" | "fadeDaysOff" | "ownerPills" | "holidayNames";
+const VIEW_KEYS: Record<ViewOption, string> = { gridlines: "gd.gridlines", fadeDaysOff: "gd.fadeDaysOff", ownerPills: "gd.ownerPills", holidayNames: "gd.holidayNames" };
 export function loadView(): Record<ViewOption, boolean> {
   const on = (k: ViewOption) => {
     try {
@@ -28,12 +28,13 @@ export function loadView(): Record<ViewOption, boolean> {
       return true;
     }
   };
-  return { gridlines: on("gridlines"), fadeDaysOff: on("fadeDaysOff"), ownerPills: on("ownerPills") };
+  return { gridlines: on("gridlines"), fadeDaysOff: on("fadeDaysOff"), ownerPills: on("ownerPills"), holidayNames: on("holidayNames") };
 }
 const VIEW_ROWS: { id: ViewOption; title: string; note: string }[] = [
   { id: "gridlines", title: "Gridlines", note: "Day and row lines, day-off shading" },
   { id: "fadeDaysOff", title: "Lighter bars on days off", note: "Over weekends and holidays" },
   { id: "ownerPills", title: "Owner's name in tasklist", note: "Beside each task name" },
+  { id: "holidayNames", title: "Holiday names on the timeline", note: "Over the holiday, in its groups' rows" },
 ];
 
 const STEP_KEY = "gd.progressStep";

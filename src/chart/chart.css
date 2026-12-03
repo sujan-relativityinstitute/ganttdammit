@@ -290,7 +290,16 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
   margin-right: 19px; /* clear of the start link circle */
   font-size: 11px; font-weight: 400; color: var(--task-label); white-space: nowrap; cursor: default;
 }
-.gd-label { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.gd-label {
+  max-width: 240px; overflow: hidden; text-overflow: ellipsis;
+  /* a halo in the background colour: a link line that has to pass behind a name breaks
+     cleanly around its letters instead of blending into them (same grey). The padding,
+     taken back by the margin, keeps the halo from being clipped by overflow. */
+  padding: 3px; margin: -3px;
+  -webkit-text-stroke: 5px var(--bg); paint-order: stroke fill; /* a solid outline, under the letters */
+}
+/* on the selected row, the outline matches the row's tint (its colour across the timeline) */
+.gd-bar.selected .gd-label { -webkit-text-stroke-color: color-mix(in srgb, var(--sel) 70%, var(--bg)); }
 .gd-check {
   flex: none; width: 13px; height: 13px; padding: 0; border-radius: 3px;
   border: 1.5px solid color-mix(in srgb, var(--task-label) 70%, transparent); background: var(--bg);
@@ -307,10 +316,44 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
    full size so it can still be dragged and linked; the bracket's top sits at
    the box's middle, where links attach. */
 .gd-bar.summary { background: transparent; overflow: visible; }
-.gd-bar.summary .gd-bar-text { font-weight: 700; } /* group names stand out on the timeline */
+/* group names stand out on the timeline; a group's bracket and name sit 3px low in the row,
+   leaving room above for holiday names (.gd-hol-tag) */
+.gd-bar.summary .gd-bar-text { font-weight: 700; top: 3px; }
 .gd-bracket {
-  position: absolute; left: 0; top: 8px; overflow: visible; pointer-events: none; /* top bar centred on the box (BAR_H / 2) */
+  position: absolute; left: 0; top: 11px; overflow: visible; pointer-events: none; /* top bar 3px below the box's middle */
 }
+/* A holiday's name in a group row, centred over its days between square brackets with
+   rounded corners (::before / ::after), in a light grey. */
+.gd-hol-tag {
+  --hb: color-mix(in srgb, var(--muted) 30%, var(--bg));
+  position: absolute; height: 10px; box-sizing: border-box; z-index: 1; pointer-events: none;
+  display: flex; align-items: center; justify-content: center; padding: 0 5px; overflow: hidden;
+  font-size: 9px; line-height: 10px; color: color-mix(in srgb, var(--muted) 50%, var(--bg)); white-space: nowrap;
+}
+.gd-hol-tag::before, .gd-hol-tag::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 4px; box-sizing: border-box;
+  border: 1px solid var(--hb);
+}
+.gd-hol-tag::before { left: 0; border-right: 0; border-radius: 3px 0 0 3px; }
+.gd-hol-tag::after { right: 0; border-left: 0; border-radius: 0 3px 3px 0; }
+/* Preferences → View: holiday names off: none shown, and group brackets back up in the middle */
+.app.no-holnames .gd-hol-tag { display: none; }
+.app.no-holnames .gd-bar.summary .gd-bar-text { top: 0; }
+.app.no-holnames .gd-bracket { top: 8px; }
+.gd-hol-tag span { overflow: hidden; text-overflow: ellipsis; }
+/* a cut-off holiday name's full name, flashed above it (below, in the first row) and fading out */
+.gd-hol-tip {
+  position: absolute; z-index: 6; transform: translate(-50%, calc(-100% - 5px)); pointer-events: none;
+  padding: 2px 7px; border-radius: 5px; background: var(--toast-bg); color: var(--toast-fg);
+  font-size: 11px; line-height: 16px; white-space: nowrap;
+  animation: gd-flash 1.5s linear forwards;
+}
+.gd-hol-tip.below { transform: translate(-50%, 5px); }
+.gd-hol-tip::after { /* a small point toward the name */
+  content: ""; position: absolute; left: 50%; top: 100%; margin-left: -4px;
+  border: 4px solid transparent; border-top-color: var(--toast-bg);
+}
+.gd-hol-tip.below::after { top: auto; bottom: 100%; border-top-color: transparent; border-bottom-color: var(--toast-bg); }
 .gd-bracket path {
   fill: var(--bracket);
 }
@@ -410,6 +453,15 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 
 /* under the bars, so link lines never cover a bar's resize or link handles */
 .gd-links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 1; }
+/* the stretches of links that pass behind bars, shown over them (clipped to the bars) */
+.gd-links-over { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 3; }
+.gd-links-over path { fill: none; stroke: var(--link); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0.85; }
+/* the selected / hovered task's links: solid, over everything, in the gating bar's full colour; hovering fades the rest */
+.gd-links-over .hot path, .gd-links-over .hot polyline { fill: none; stroke: var(--hc, var(--accent)); stroke-width: 2; stroke-dasharray: none; opacity: 1; }
+.gd-links-over .hot polyline { stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; }
+.gd-link.hot { --c: var(--hc, var(--accent)); }
+.gd-links.focus .gd-link:not(.hot) { opacity: 0.3; }
+.gd-links .gd-link { transition: opacity 0.12s; }
 .gd-link { --c: var(--link); }
 .gd-link:hover { --c: var(--accent); }
 .gd-link-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
@@ -419,7 +471,11 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-link-end-hit { fill: transparent; pointer-events: all; }
 .gd-link-x { fill: none; stroke: #d1242f; stroke-width: 2; stroke-linecap: round; opacity: 0; pointer-events: none; }
 .gd-link-end:hover .gd-link-x { opacity: 1; }
-.gd-link:has(.gd-link-end:hover) .gd-link-head { opacity: 0; } /* the arrowhead becomes the red ✕ */
+.gd-link.ending .gd-link-head { opacity: 0; } /* the arrowhead becomes the red ✕ */
+/* the arrowheads' remove targets, over the bars (and their start connectors) */
+.gd-link-ends { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 4; }
+.gd-link-ends .gd-link-end-hit { pointer-events: all; }
+.gd-root.dragging-bar .gd-link-ends, .gd-root.linking .gd-link-ends { display: none; } /* out of the way while dragging bars or drawing links */
 .gd-link-temp { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; stroke-linecap: round; pointer-events: none; }
 
 .gd-empty { position: absolute; top: 90px; left: 24px; color: var(--muted); pointer-events: none; }

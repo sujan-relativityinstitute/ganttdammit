@@ -59,3 +59,20 @@ export async function openBundleFromFile(): Promise<ProjectBundle | null> {
     input.click();
   });
 }
+
+/** Save a file the app made (an exported image or PDF). Returns false if the user cancelled. */
+export async function saveBlobToFile(blob: Blob, filename: string, kind: { name: string; ext: string }): Promise<boolean> {
+  if (isTauri()) {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const { writeFile } = await import("@tauri-apps/plugin-fs");
+    const path = await save({ defaultPath: filename, filters: [{ name: kind.name, extensions: [kind.ext] }] });
+    if (!path) return false;
+    await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
+    return true;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}

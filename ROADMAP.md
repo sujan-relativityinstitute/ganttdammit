@@ -43,7 +43,12 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Regions: per-region working days and holidays, set on groups; calendar saved with the project
 - [x] A holiday can belong to several regions (Chinese New Year: China and Taiwan)
 - [x] ⋮ + on a group adds its last task, chained after the old last one and taking over its dependency
+- [x] Link routing rules: arrows land at or near the gated task's start (drop, side entry kept back from the start, else under other bars, dashed there); names avoided, and a line behind a name breaks around its letters; no shared columns; fanned arrows almost touching, side entries too
+- [x] Red ✕ on every arrowhead, including side entries (remove targets above the bars)
+- [x] Hover a bar or its name (or select a task): its links light up over the bars in the gating bar's full colour, others fade
 - [x] Day-off shading per row in its region's calendar at every zoom (Month: holidays only); with several regions no day column narrows
+- [x] Each group shows its region once the plan uses regions: "Assembly (TW)" on the timeline, and in the names column and timeline of PNG / PDF exports
+- [x] Holiday names in group rows, over the holiday between round-cornered brackets; a View setting (on by default); in exports too
 - [ ] Regions: set on individual tasks, owner → region, built-in country holiday lists
 - [x] Gated tasks: dragging the start edge left does nothing
 
@@ -74,7 +79,8 @@ A running list of planned features, checked off as they ship. The guiding goal: 
   - Status markers on items (done ✓, at risk !, in progress –), derived from progress and dates
   - Stays linked to the plan: dates and progress update live; no separate copy to maintain
   - Clean timeline (weeks / months), today line, zoom; exports with the other outputs (PNG / PDF / slide)
-- [ ] Export PNG / SVG / PDF, presentation-proportioned, light and dark
+- [x] Export PNG / PDF, presentation-proportioned, in the current theme (light or dark); follows the tasklist columns, owner names and gridlines settings; logo and wordmark top right
+- [ ] Export SVG (vector); a vector PDF with selectable text
 - [ ] Print / fit to pages
 - [ ] Self-contained interactive HTML export
 - [ ] Calendar (.ics) export of milestones

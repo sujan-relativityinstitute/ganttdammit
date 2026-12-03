@@ -3,6 +3,7 @@ import { setUndoLevels } from "../model/history";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectStore } from "../data";
 import { durationDays, parseDate, parseEntry, parseLength } from "../entry/parseEntry";
+import { canvasToPdf, canvasToPng, drawChart } from "./exportChart";
 import { applyCalendar, calendarKey, holidayLabel, holidayOn, inRegion, isNarrowDay, isWorkday, nextWorkday, prevWorkday, regionName, workdaysBetween, workdaysThrough, type ProjectCalendar } from "../model/calendar";
 import { confirmDialog } from "../confirm";
 import {
@@ -20,6 +21,8 @@ import {
   spanOf,
   inTaskRegion,
   regionOf,
+  nameWithRegion,
+  usesRegions,
   startOfDay,
   visibleRows,
   FF,
@@ -32,6 +35,7 @@ import {
   type LinkType,
   type Project,
 } from "../model/project";
+import { holidayTags } from "./holidayTags";
 import {
   addLink,
   applyEntry,
@@ -81,6 +85,8 @@ export interface ChartApi {
   outdent(): void;
   undo(): void;
   redo(): void;
+  /** The chart drawn for a PNG or PDF (see exportChart.ts), titled `name`. */
+  exportImage(format: "png" | "pdf", name: string): Promise<Blob | null>;
 }
 
 interface Props {
@@ -109,14 +115,16 @@ interface Props {
   onHistory?: (h: { canUndo: boolean; canRedo: boolean }) => void;
 }
 
-const ROW_H = 30;
-const BAR_H = 22;
+export const ROW_H = 30;
+export const BAR_H = 22;
+/** A holiday name's top in a group row (see holidayTags); the bracket sits lower to make room. */
+export const HOL_TAG_TOP = 2;
 const HEADER_H = 50; // two header rows
 const HEADER_H3 = 62; // three (with weekday initials)
 const NAME_W = 300; // default name column (with its ⋮ menu); optional columns add to the tasklist's width
 const MIN_COL_W = 48;
 /** Half a milestone diamond's width, corner to corner (a 15px square turned 45°: see .gd-diamond). */
-const MS_HALF = (15 * Math.SQRT2) / 2;
+export const MS_HALF = (15 * Math.SQRT2) / 2;
 const WIDTHS_KEY = "gd.colwidths";
 type ColWidths = Record<"name" | ColumnId, number>;
 function loadWidths(): ColWidths {
@@ -319,6 +327,13 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   }, [weekKey, project, act]);
 
   const [selected, setSelected] = useState<Id | null>(null);
+  const [endHover, setEndHover] = useState<string | null>(null);
+  // A cut-off holiday name under the pointer: its full name in a bubble that flashes, then fades.
+  const [holTip, setHolTip] = useState<{ n: number; name: string; x: number; y: number; below: boolean } | null>(null);
+  const holTipOn = useRef<Element | null>(null); // the holiday name the pointer is over (so it flashes once per visit) // the link whose arrowhead shows the remove ✕
+  const [hoverBar, setHoverBar] = useState<Id | null>(null); // the bar under the pointer (its links light up)
+  // Link routes, kept until bars or links change (computed below the early return, so not useMemo).
+  const routeCache = useRef<{ deps: unknown[]; value: ReturnType<typeof routeLinks> } | null>(null);
   // Multi-select: `selected` is the focused row; `extra` the other selected rows
   // (Shift-click / Shift+↑↓ for a range from `anchor`, ⌘-click to toggle one).
   const [extra, setExtra] = useState<Set<Id>>(() => new Set());
@@ -544,6 +559,21 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       )),
     );
   }, [offRuns, rows, project, calendar, xOf]);
+  /** Holiday names in group rows (holidayTags.ts); hidden by Preferences → View when switched off. */
+  const holidayTagEls = useMemo(
+    () =>
+      project
+        ? holidayTags(project, rows, calendar).map((h) => {
+            const left = xOf(h.start), width = xOf(h.end) - left;
+            return (
+              <div key={h.key} className="gd-hol-tag" title={h.name} style={{ left, width, top: h.row * ROW_H + HOL_TAG_TOP }}>
+                {width >= 28 && <span>{h.name}</span>}
+              </div>
+            );
+          })
+        : null,
+    [project, rows, calendar, xOf],
+  );
   const headerH = scale.length === 3 ? HEADER_H3 : HEADER_H;
   const headerHRef = useRef(headerH);
   headerHRef.current = headerH;
@@ -579,7 +609,23 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
 
   // ---- toolbar API + dev handle ---------------------------------------------------
   const target = () => editing?.id ?? selected;
-  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {} });
+  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null });
+  apiRef.current.exportImage = async (format, name) => {
+    const p = proj.current();
+    if (!p) return null;
+    const canvas = await drawChart({
+      name,
+      project: p,
+      rows: visibleRows(p),
+      links: Object.values(p.links),
+      colors: taskColors(p),
+      defaultRegion: calendar.regions[0].id,
+      calendar,
+      columns: shownColumns.map((c) => ({ id: c.id, label: c.label })),
+      ownerNames: !document.querySelector(".app")?.classList.contains("no-owners"),
+    });
+    return format === "png" ? canvasToPng(canvas) : canvasToPdf(canvas);
+  };
   apiRef.current.indent = () => {
     const id = target();
     if (id) run((d) => indent(d, id));
@@ -676,7 +722,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
         const m = /^\s*(\d{1,3})\s*%?\s*$/.exec(text);
         return m && +m[1] <= 100 ? null : "Progress is a percentage, 0 to 100";
       }
-      const date = parseDate(text);
+      // A yearless date takes the year nearest the one it replaces (so re-saving "Sep 12" keeps it).
+      const span = spanOf(p, id);
+      const date = parseDate(text, undefined, mode === "end" ? addDays(span.end, -1) : span.start);
       if (!date) return `Can't read date "${text.trim()}"`;
       if (mode === "end" && date < spanOf(p, id).start) return "End date is before the task's start date";
       return null;
@@ -688,12 +736,13 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       if (!text.trim()) return;
       run((d) => {
         const t = d.task(id);
-        if (mode === "start") return moveDates(d, id, parseDate(text)!);
+        const span = spanOf(d.project, id);
+        if (mode === "start") return moveDates(d, id, parseDate(text, undefined, span.start)!);
         if (mode === "progress") return setProgress(d, id, parseInt(text, 10) / 100);
         const days =
           mode === "duration"
             ? inTaskRegion(d.project, id, () => durationDays(parseLength(text) ?? {}, t.start))
-            : inTaskRegion(d.project, id, () => workdaysThrough(t.start, parseDate(text)!));
+            : inTaskRegion(d.project, id, () => workdaysThrough(t.start, parseDate(text, undefined, addDays(span.end, -1))!));
         return resize(d, id, t.start, days ?? t.duration);
       });
     },
@@ -722,8 +771,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
         setEditing(null);
         return;
       }
-      const parsed = parseEntry(draft);
       const cur = proj.current();
+      // A yearless date: the next one coming for a task being created; nearest its current start when editing one.
+      const parsed = parseEntry(draft, undefined, !e.fresh && cur?.tasks[e.id] ? spanOf(cur, e.id).start : undefined);
       const problem = cur?.tasks[e.id] ? entryProblem(cur, e.id, parsed) : null;
       if (viaEnter && problem) {
         setInvalid(problem);
@@ -1421,7 +1471,36 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   // ---- render -------------------------------------------------------------------------------
   const today = startOfDay(new Date());
   const links = Object.values(project.links);
-  const lanes = dropLanes(links, (id) => barBox(project, id), (id) => isMilestone(project, id)); // link id → x where it drops
+  // Every link's route (see routeLinks), worked out again only when bars or links change.
+  // Once the plan uses regions, each group's timeline name carries its region: "Assembly (TW)".
+  const showRegions = usesRegions(project);
+  const tlName = (id: Id) => nameWithRegion(project, id, showRegions);
+  const routeDeps = [links, rows, barBox, project, calendar];
+  if (!routeCache.current || routeCache.current.deps.some((d, i) => d !== routeDeps[i])) routeCache.current = { deps: routeDeps, value: (() => {
+    const obstacles: { id: Id; left: number; right: number; top: number; bottom: number; name?: boolean }[] = [];
+    for (const r of rows) {
+      const b = barBox(project, r.task.id);
+      if (!b) continue;
+      // Its name, left of the bar (as .gd-bar-text: 19px clear of it, 11px type), is in the way too.
+      const w = labelWidth(tlName(r.task.id), r.isSummary);
+      if (w) obstacles.push({ id: r.task.id, left: b.left - 19 - w - 4, right: b.left - 19, top: b.top + 3, bottom: b.bottom - 3, name: true });
+      if (r.isSummary) continue; // brackets are open space
+      if (isMilestone(project, r.task.id)) {
+        const c = b.left + b.width / 2; // just the diamond
+        obstacles.push({ id: r.task.id, left: c - MS_HALF, right: c + MS_HALF, top: b.mid - MS_HALF, bottom: b.mid + MS_HALF });
+      } else obstacles.push({ id: r.task.id, left: b.left, right: b.right, top: b.top, bottom: b.bottom });
+    }
+    return routeLinks(links, (id) => barBox(project, id), (id) => isMilestone(project, id), obstacles);
+  })() };
+  const { routes, labelRoom } = routeCache.current.value;
+  /**
+   * The links of the selected or hovered task (its bar or its name) light up over the bars,
+   * each in the full colour of the bar of the task that gates it, so its chain reads through
+   * any tangle. Hovering also fades the other links.
+   */
+  const focusIds = [selected, hoverBar].filter((x): x is Id => !!x);
+  const hot = new Set(links.filter((l) => focusIds.includes(l.source) || focusIds.includes(l.target)).map((l) => l.id));
+  const hoverHot = !!hoverBar && links.some((l) => l.source === hoverBar || l.target === hoverBar);
 
   return (
     <div className={`gd-root${barDrag ? " dragging-bar" : ""}${linkDrag ? " linking" : ""}`} style={{ ["--row-h" as any]: `${ROW_H}px`, ["--header-h" as any]: `${headerH}px` }}>
@@ -1698,6 +1777,27 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
           ref={timelineRef}
           style={{ minHeight: bodyH }}
           onPointerDown={onTimelineDown}
+          // a press anywhere (grabbing a group's bracket included) clears the holiday bubble at once
+          onPointerDownCapture={() => setHolTip(null)}
+          onPointerMove={(ev) => {
+            if (ev.buttons) return; // not while dragging
+            const tl = timelineRef.current;
+            if (!tl) return;
+            // Holiday names don't take the pointer (the group's bracket under them still grabs), so find one by position.
+            let hit: Element | null = null;
+            for (const el of tl.querySelectorAll(".gd-hol-tag")) {
+              const r = el.getBoundingClientRect();
+              if (r.width && ev.clientX >= r.left - 2 && ev.clientX <= r.right + 2 && ev.clientY >= r.top - 2 && ev.clientY <= r.bottom + 2) { hit = el; break; }
+            }
+            if (hit === holTipOn.current) return;
+            holTipOn.current = hit;
+            const span = hit?.querySelector("span");
+            if (!hit || (span && span.scrollWidth <= span.clientWidth)) return; // shown in full already
+            const r = hit.getBoundingClientRect(), t = tl.getBoundingClientRect();
+            const y = r.top - t.top;
+            setHolTip({ n: Date.now(), name: (hit as HTMLElement).title, x: r.left + r.width / 2 - t.left, y: y < 26 ? r.bottom - t.top : y, below: y < 26 });
+          }}
+          onPointerLeave={() => (holTipOn.current = null)}
         >
           {scale[scale.length - 1].cells.map((c) => (
             <div
@@ -1707,6 +1807,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
             />
           ))}
           {regionShading}
+          {holidayTagEls}
+          {holTip && (
+            <div key={holTip.n} className={`gd-hol-tip${holTip.below ? " below" : ""}`} style={{ left: holTip.x, top: holTip.y }} onAnimationEnd={() => setHolTip(null)}>
+              {holTip.name}
+            </div>
+          )}
           {rows.map((r, i) => (
             <div key={r.task.id} className={`gd-row-bg${isSel(r.task.id) ? " selected" : ""}`} style={{ top: i * ROW_H, height: ROW_H }} />
           ))}
@@ -1752,6 +1858,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                 style={{ left: b.left, top: b.top, width: b.width, height: BAR_H, ...cssColor(t.id) }}
                 onPointerDown={(ev) => onBarPointerDown(ev, t.id, "move")}
                 onDoubleClick={() => startEdit(t.id, "name")}
+                onPointerEnter={() => setHoverBar(t.id)}
+                onPointerLeave={() => setHoverBar((h) => (h === t.id ? null : h))}
               >
                 {isSummary && <Bracket width={b.width} done={rollupProgress(project, t.id, progDrag)} id={t.id} />}
                 {!isSummary && !ms && (() => {
@@ -1793,7 +1901,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                   const done = isDone(project, t.id);
                   return (
                     // The name beside the bar, with a done checkbox to its left (shown on hover, or when ticked).
-                    <span className="gd-bar-text" onPointerDown={(ev) => ev.stopPropagation()}>
+                    <span
+                      className="gd-bar-text"
+                      onPointerDown={(ev) => ev.stopPropagation()}
+                      // An arrow coming in from the side: the name steps left, clear of its column.
+                      style={(labelRoom.get(t.id) ?? 0) > 13 ? { marginRight: labelRoom.get(t.id)! + 6 } : undefined}
+                    >
                       <button
                         type="button"
                         role="checkbox"
@@ -1811,7 +1924,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                         )}
                       </button>
                       {/* A just-added task shows no name until it's typed (or Enter keeps the default). */}
-                      <span className="gd-label">{editing?.id === t.id && editing.fresh && editing.mode === "name" ? "" : t.text}</span>
+                      <span className="gd-label">{editing?.id === t.id && editing.fresh && editing.mode === "name" ? "" : tlName(t.id)}</span>
                     </span>
                   );
                 })()}
@@ -1847,35 +1960,22 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
             );
           })}
 
-          <svg className="gd-links" width={timelineW} height={Math.max(bodyH, 1)}>
+          <svg className={`gd-links${hoverHot ? " focus" : ""}`} width={timelineW} height={Math.max(bodyH, 1)}>
             {links.map((l) => {
-              const s = barBox(project, l.source);
-              const t = barBox(project, l.target);
-              if (!s || !t) return null;
-              const { d, head, tip } = linkPath(l.type, s, t, isMilestone(project, l.target), lanes.get(l.id));
-              // The ✕ sits just behind the arrow's point, over the arrowhead.
-              const ox = tip.dir === "left" ? 6 : tip.dir === "right" ? -6 : 0;
-              const oy = tip.dir === "down" ? -6 : tip.dir === "up" ? 6 : 0;
-              const a = project.tasks[l.source]?.text, bName = project.tasks[l.target]?.text;
+              const route = routes.get(l.id);
+              if (!route) return null;
+              const { d, head } = route;
               return (
-                <g key={l.id} className="gd-link" data-link-id={l.id}>
+                <g
+                  key={l.id}
+                  className={`gd-link${hot.has(l.id) ? " hot" : ""}${endHover === l.id ? " ending" : ""}`}
+                  data-link-id={l.id}
+                  // lit up: the full (done) colour of the gating task's bar
+                  style={hot.has(l.id) ? ({ ["--hc" as string]: colorVar(colors.get(l.source) ?? "blue") } as React.CSSProperties) : undefined}
+                >
                   <path d={d} className="gd-link-hit" />
                   <path d={d} className="gd-link-line" />
                   <polyline points={head} className="gd-link-head" />
-                  {/* Hovering the arrowhead turns it into a red ✕; clicking removes the dependency. */}
-                  <g
-                    className="gd-link-end"
-                    transform={`translate(${tip.x + ox} ${tip.y + oy})`}
-                    data-tip={`Remove dependency: ${a} → ${bName}`}
-                    onPointerDown={(ev) => ev.stopPropagation()}
-                    onClick={() => {
-                      act((dd) => deleteLink(dd, l.id));
-                      toast(`Dependency removed · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
-                    }}
-                  >
-                    <circle r="8" className="gd-link-end-hit" />
-                    <path d="M-3.5 -3.5 3.5 3.5M3.5 -3.5 -3.5 3.5" className="gd-link-x" />
-                  </g>
                 </g>
               );
             })}
@@ -1895,6 +1995,75 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
               />
             )}
           </svg>
+          {/* Links run under the bars; where one passes behind a bar it doesn't connect to, that
+              stretch shows on top as a faint dashed line, so it can't seem to come from that bar. */}
+          {links.length > 0 && (
+            <svg className="gd-links-over" width={timelineW} height={Math.max(bodyH, 1)} aria-hidden="true">
+              <defs>
+                <clipPath id="gd-bar-clip">
+                  {rows.map((r) => {
+                    if (r.isSummary || isMilestone(project, r.task.id)) return null; // brackets and diamonds are open
+                    const b = barBox(project, r.task.id);
+                    return b ? <rect key={r.task.id} x={b.left + 2} y={b.top + 2} width={Math.max(0, b.width - 4)} height={BAR_H - 4} /> : null;
+                  })}
+                </clipPath>
+              </defs>
+              <g clipPath="url(#gd-bar-clip)">
+                {links.map((l) => {
+                  const route = hot.has(l.id) ? undefined : routes.get(l.id);
+                  return route ? <path key={l.id} d={route.d} /> : null;
+                })}
+              </g>
+              {/* the selected / hovered task's links, whole, over the bars */}
+              {links.map((l) => {
+                const route = hot.has(l.id) ? routes.get(l.id) : undefined;
+                return route ? (
+                  <g key={l.id} className="hot" style={{ ["--hc" as string]: colorVar(colors.get(l.source) ?? "blue") } as React.CSSProperties}>
+                    <path d={route.d} />
+                    {endHover !== l.id && <polyline points={route.head} />}
+                  </g>
+                ) : null;
+              })}
+            </svg>
+          )}
+          {/* Each arrowhead's remove target, above the bars: an arrow that enters a bar from the
+              side ends inside that bar's start connector, which would otherwise catch the pointer.
+              Hovering turns the arrowhead into a red ✕; clicking removes the dependency. */}
+          {links.length > 0 && (
+            <svg className="gd-link-ends" width={timelineW} height={Math.max(bodyH, 1)}>
+              {links.map((l) => {
+                const tip = routes.get(l.id)?.tip;
+                if (!tip) return null;
+                // The ✕ sits just behind the arrow's point, over the arrowhead.
+                const ox = tip.dir === "left" ? 6 : tip.dir === "right" ? -6 : 0;
+                const oy = tip.dir === "down" ? -6 : tip.dir === "up" ? 6 : 0;
+                const a = project.tasks[l.source]?.text, bName = project.tasks[l.target]?.text;
+                return (
+                  <g
+                    key={l.id}
+                    className="gd-link-end"
+                    data-link-id={l.id}
+                    transform={`translate(${tip.x + ox} ${tip.y + oy})`}
+                    data-tip={`Remove dependency: ${a} → ${bName}`}
+                    onPointerEnter={() => setEndHover(l.id)}
+                    onPointerLeave={() => setEndHover((h) => (h === l.id ? null : h))}
+                    onPointerDown={(ev) => ev.stopPropagation()}
+                    onClick={() => {
+                      setEndHover(null);
+                      act((dd) => deleteLink(dd, l.id));
+                      toast(`Dependency removed · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
+                    }}
+                  >
+                    {/* one lane across (fanned arrowheads sit a lane apart), longer along the arrow */}
+                    {tip.dir === "left" || tip.dir === "right"
+                      ? <rect x={-9} y={-LANE_GAP / 2} width={18} height={LANE_GAP} className="gd-link-end-hit" />
+                      : <rect x={-LANE_GAP / 2} y={-9} width={LANE_GAP} height={18} className="gd-link-end-hit" />}
+                    <path d="M-3.5 -3.5 3.5 3.5M3.5 -3.5 -3.5 3.5" className="gd-link-x" />
+                  </g>
+                );
+              })}
+            </svg>
+          )}
         </div>
       </div>
 
@@ -1931,7 +2100,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
  * both its sides slope back in to meet the bar, where the corners are rounded
  * inside and out.
  */
-function Bracket({ width, done = 0, id = "" }: { width: number; done?: number; id?: string }) {
+/** A group bracket's outline (width `width`, 15px tall): sharp tips on the start and end dates, tapering ends. */
+export function bracketPath(width: number): { d: string; w: number; h: number } {
   const w = Math.max(width, 24), t = 5, h = 15;
   // Each end is one smooth curve on each side: the outer sweeps from the bar's top down to the tip,
   // the inner starts further in and meets it there, so the thickness tapers steadily to a point.
@@ -1947,6 +2117,11 @@ function Bracket({ width, done = 0, id = "" }: { width: number; done?: number; i
     `C ${Li * 0.45} ${t} 2.2 ${h * 0.55} 0 ${h}`, // inner left, back to the left tip
     "Z",
   ].join(" ");
+  return { d, w, h };
+}
+
+function Bracket({ width, done = 0, id = "" }: { width: number; done?: number; id?: string }) {
+  const { d, w, h } = bracketPath(width);
   return (
     <svg className="gd-bracket" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
       <clipPath id={`bk-${id}`}>
@@ -1975,7 +2150,7 @@ function rounded(pts: [number, number][], r = LINK_RADIUS): string {
   return `${d} L ${lx} ${ly}`;
 }
 
-type Box = { left: number; right: number; top: number; bottom: number; mid: number; width: number };
+export type Box = { left: number; right: number; top: number; bottom: number; mid: number; width: number };
 
 /**
  * Link geometry. FS is the "┐": out of the predecessor's end, then down (or
@@ -1983,7 +2158,7 @@ type Box = { left: number; right: number; top: number; bottom: number; mid: numb
  * elbows into the relevant end.
  */
 /** Space between the vertical lanes of arrows dropping onto the same bar. */
-const LANE_GAP = 9; // an arrowhead is ~7.7px wide (HEAD_A + stroke): ~1.3px between neighbours
+const LANE_GAP = 8; // an arrowhead is ~7.7px wide (HEAD_A + stroke): neighbours almost touch
 
 /**
  * Where each vertical-dropping link (finish-to-start, or anything into a
@@ -2044,30 +2219,188 @@ function chevron(x: number, y: number, dir: "down" | "up" | "left" | "right"): s
 }
 
 type Tip = { x: number; y: number; dir: "down" | "up" | "left" | "right" };
-function linkPath(type: LinkType, s: Box, t: Box, toMilestone = false, dropX?: number): { d: string; head: string; tip: Tip } {
-  if (type === FS || toMilestone) {
-    // Into a milestone, every link type drops onto the diamond.
-    const x1 = type === SS || type === SF ? s.left : s.right, y1 = s.mid;
-    const xd = dropX ?? (toMilestone ? t.left + t.width / 2 : t.left + Math.min(DROP_INSET, t.width / 2));
-    const down = t.top >= s.top;
-    // A diamond's edge drops away from its point, so an off-centre lane lands lower on it.
-    const edge = toMilestone ? Math.abs(xd - (t.left + t.width / 2)) : 0;
-    const tip = down ? t.top + edge : t.bottom - edge;
-    const end = down ? tip - HEAD_MITER - 1 : tip + HEAD_MITER + 1; // the line stops inside the chevron's point
-    return {
-      d: rounded([[x1, y1], [xd, y1], [xd, end]]),
-      head: chevron(xd, tip, down ? "down" : "up"),
-      tip: { x: xd, y: tip, dir: down ? "down" : "up" },
+/** A timeline name's width in px (11px type; bold for groups), measured once per text. */
+const labelWidths = new Map<string, number>();
+let measureCtx: CanvasRenderingContext2D | null = null;
+function labelWidth(text: string, bold: boolean): number {
+  if (!text) return 0;
+  const key = (bold ? "b|" : "|") + text;
+  const hit = labelWidths.get(key);
+  if (hit !== undefined) return hit;
+  measureCtx ??= document.createElement("canvas").getContext("2d");
+  if (!measureCtx) return text.length * 6;
+  measureCtx.font = `${bold ? 700 : 400} 11px ${getComputedStyle(document.body).fontFamily}`;
+  const w = Math.min(240, Math.ceil(measureCtx.measureText(text).width)); // .gd-label caps it at 240px
+  labelWidths.set(key, w);
+  return w;
+}
+
+/** A link's drawn route: the line, its arrowhead, and the arrow's point (for the remove ✕). */
+type Route = { d: string; head: string; tip: Tip };
+/** Clearance kept around bars, and between two links' vertical runs (same as fanned arrows). */
+const BAR_MARGIN = 4;
+const CHANNEL_GAP = LANE_GAP - 0.5;
+/** How far past its usual spot an arrow may land on a target's top and still read as gating its start. */
+const NEAR_START = 3 * LANE_GAP;
+/** A side entry's horizontal run into the target, at least, where there's room. */
+const SIDE_RUN = 4 * LANE_GAP;
+
+/**
+ * Routes every link so each one reads unambiguously: where it starts, where it ends, and
+ * which task it gates. The rules:
+ *
+ * Obstacles: plain bars, milestone diamonds and task names (with BAR_MARGIN around them)
+ *   in any row but the link's own two. A vertical run may not pass through one or along
+ *   its end. Group brackets are open, so not obstacles (their names are).
+ * Finish-to-start (and anything into a milestone), first clear option wins:
+ *   1. Drop onto the target's top (its fanned lane when several land on it; rising onto
+ *      its bottom when the target is above).
+ *   2. Side entry: down a clear column in the gap before the target, then into its left
+ *      end (a diamond's left point). Columns are tried from the target back toward the
+ *      source, starting at least SIDE_RUN before the target: a column hugging its start
+ *      crowds the arrows dropping onto it, and a long run in reads as entering from the side.
+ *      Only if none is clear there, closer columns.
+ *   3. Drop onto the target's top a little further along it, in lane steps, but only
+ *      near its start (NEAR_START): the arrow must read as gating the start.
+ *   4. The drop near the start anyway, passing under other bars: where it does, that
+ *      stretch shows dashed (.gd-links-over). It still misses task names and other links'
+ *      columns where it can (names first); a name it can't miss breaks the line around its
+ *      letters (the halo on .gd-label). A clear path far along the target is never worth a misleading arrow.
+ * Start-to-start, finish-to-finish, start-to-finish: they loop out beside the bars; the
+ *   loop steps further out until its vertical run is clear.
+ * No shared columns: two links' vertical runs that overlap may not be closer than
+ *   CHANNEL_GAP, unless they come from the same task (a fork from one point reads fine).
+ *   Shorter links are routed first, so they keep their natural spots and long ones move.
+ *
+ * `labelRoom`: targets entered from the side, and how far left of their start the column
+ * is, so their name can step aside for the arrow.
+ */
+export function routeLinks(
+  links: { id: string; source: Id; target: Id; type: LinkType }[],
+  box: (id: Id) => Box | null,
+  milestone: (id: Id) => boolean,
+  obstacles: { id: Id; left: number; right: number; top: number; bottom: number; name?: boolean }[],
+): { routes: Map<string, Route>; labelRoom: Map<Id, number> } {
+  const lanes = dropLanes(links, box, milestone);
+  const routes = new Map<string, Route>();
+  const labelRoom = new Map<Id, number>();
+  const runs: { x: number; lo: number; hi: number; source: Id }[] = [];
+  const sides = new Map<Id, { id: string; x1: number; y1: number; x: number; entry: number; mid: number }[]>();
+  const todo = links
+    .map((l) => ({ l, s: box(l.source), t: box(l.target) }))
+    .filter((x): x is { l: (typeof links)[number]; s: Box; t: Box } => !!x.s && !!x.t)
+    .sort((a, b) => Math.abs(a.t.mid - a.s.mid) - Math.abs(b.t.mid - b.s.mid));
+
+  for (const { l, s, t } of todo) {
+    const clear = (x: number, y0: number, y1: number) => {
+      const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+      for (const o of obstacles) {
+        if (o.id === l.source || o.id === l.target) continue;
+        if (x > o.left - BAR_MARGIN && x < o.right + BAR_MARGIN && o.bottom > lo && o.top < hi) return false;
+      }
+      for (const r of runs) if (r.source !== l.source && Math.abs(r.x - x) < CHANNEL_GAP && r.hi > lo && r.lo < hi) return false;
+      return true;
     };
+    const clearOfNames = (x: number, y0: number, y1: number) => {
+      const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+      return !obstacles.some((o) => o.name && o.id !== l.source && o.id !== l.target && x > o.left - BAR_MARGIN && x < o.right + BAR_MARGIN && o.bottom > lo && o.top < hi);
+    };
+    const clearOfLinks = (x: number, y0: number, y1: number) => {
+      const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+      return !runs.some((r) => r.source !== l.source && Math.abs(r.x - x) < CHANNEL_GAP && r.hi > lo && r.lo < hi);
+    };
+    const take = (x: number, y0: number, y1: number, route: Route) => {
+      runs.push({ x, lo: Math.min(y0, y1), hi: Math.max(y0, y1), source: l.source });
+      routes.set(l.id, route);
+    };
+    const ms = milestone(l.target);
+    const down = t.top >= s.top;
+
+    if (l.type === FS || ms) {
+      const x1 = l.type === SS || l.type === SF ? s.left : s.right, y1 = s.mid;
+      const centre = t.left + t.width / 2;
+      const top = (xd: number): Route => {
+        // A diamond's edge drops away from its point, so an off-centre lane lands lower on it.
+        const edge = ms ? Math.abs(xd - centre) : 0;
+        const tip = down ? t.top + edge : t.bottom - edge;
+        const end = down ? tip - HEAD_MITER - 1 : tip + HEAD_MITER + 1; // the line stops inside the chevron's point
+        return { d: rounded([[x1, y1], [xd, y1], [xd, end]]), head: chevron(xd, tip, down ? "down" : "up"), tip: { x: xd, y: tip, dir: down ? "down" : "up" } };
+      };
+      const tipY = (xd: number) => (down ? t.top : t.bottom) + (ms ? (down ? 1 : -1) * Math.abs(xd - centre) : 0);
+      const xd0 = lanes.get(l.id) ?? (ms ? centre : t.left + Math.min(DROP_INSET, t.width / 2));
+      // 1. straight down (or up) onto the target
+      if (clear(xd0, y1, tipY(xd0))) { take(xd0, y1, tipY(xd0), top(xd0)); continue; }
+      // 2. side entry, down a clear column before the target
+      const entry = ms ? centre - MS_HALF : t.left;
+      let done = false;
+      const cols: number[] = [];
+      for (let x = entry - SIDE_RUN; x >= x1 + 6; x -= CHANNEL_GAP) cols.push(x);
+      for (let x = entry - 10; x > entry - SIDE_RUN && x >= x1 + 6; x -= CHANNEL_GAP) cols.push(x);
+      for (const x of cols) {
+        if (!clear(x, y1, t.mid)) continue;
+        // drawn at the end, once every side entry into this target is known (they fan apart)
+        take(x, y1, t.mid, { d: "", head: "", tip: { x: entry, y: t.mid, dir: "right" } });
+        const into = sides.get(l.target) ?? [];
+        into.push({ id: l.id, x1, y1, x, entry, mid: t.mid });
+        sides.set(l.target, into);
+        if (!ms) labelRoom.set(l.target, Math.max(labelRoom.get(l.target) ?? 0, entry - x));
+        done = true;
+        break;
+      }
+      if (done) continue;
+      // 3. onto the target's top a little further along, still near its start
+      const near: number[] = [];
+      if (!ms) for (let x = xd0 + LANE_GAP; x <= Math.min(t.right - 4, xd0 + NEAR_START); x += LANE_GAP) near.push(x);
+      for (const x of near) {
+        if (!clear(x, y1, tipY(x))) continue;
+        take(x, y1, tipY(x), top(x));
+        done = true;
+        break;
+      }
+      if (done) continue;
+      // 4. the drop near the start, under other bars (dashed there). Where it can, it misses task
+      //    names (a line through a name blends into it) and other links' columns; names first.
+      const cands = [xd0, ...near];
+      const xd =
+        cands.find((x) => clearOfNames(x, y1, tipY(x)) && clearOfLinks(x, y1, tipY(x))) ??
+        cands.find((x) => clearOfNames(x, y1, tipY(x))) ??
+        cands.find((x) => clearOfLinks(x, y1, tipY(x))) ??
+        xd0;
+      take(xd, y1, tipY(xd), top(xd));
+      continue;
+    }
+
+    // Start-to-start, finish-to-finish, start-to-finish: out beside the bars and back in.
+    const fromX = l.type === SS || l.type === SF ? s.left : s.right;
+    const toX = l.type === SS ? t.left : t.right;
+    const intoLeft = l.type === SS; // arrow enters from the left (pointing right)
+    const outward = l.type === SS || l.type === SF ? -1 : 1;
+    const out0 = outward < 0 ? Math.min(fromX, toX) - 12 : Math.max(fromX, toX) + 12;
+    let out = out0;
+    for (let k = 0; k < 16; k++) {
+      const x = out0 + outward * k * CHANNEL_GAP;
+      if (clear(x, s.mid, t.mid)) { out = x; break; }
+    }
+    take(out, s.mid, t.mid, {
+      d: rounded([[fromX, s.mid], [out, s.mid], [out, t.mid], [intoLeft ? toX - HEAD_MITER - 1 : toX + HEAD_MITER + 1, t.mid]]),
+      head: chevron(toX, t.mid, intoLeft ? "right" : "left"),
+      tip: { x: toX, y: t.mid, dir: intoLeft ? "right" : "left" },
+    });
   }
-  const fromX = type === SS || type === SF ? s.left : s.right;
-  const toX = type === SS || type === FS ? t.left : t.right;
-  const intoLeft = type === SS; // arrow enters from the left (pointing right)
-  const out = type === SS || type === SF ? Math.min(fromX, toX) - 12 : Math.max(fromX, toX) + 12;
-  return {
-    d: rounded([[fromX, s.mid], [out, s.mid], [out, t.mid], [intoLeft ? toX - HEAD_MITER - 1 : toX + HEAD_MITER + 1, t.mid]]),
-    head: chevron(toX, t.mid, intoLeft ? "right" : "left"),
-    tip: { x: toX, y: t.mid, dir: intoLeft ? "right" : "left" },
-  };
+  // Side entries into one target fan apart vertically, a lane each, each with its own arrowhead.
+  // So the lines don't cross: from above, the column nearest the target turns in highest; from
+  // below, lowest; links from above take the upper lanes.
+  for (const into of sides.values()) {
+    into.sort((a, b) => (a.y1 < a.mid) === (b.y1 < b.mid) ? (a.y1 < a.mid ? b.x - a.x : a.x - b.x) : a.y1 - b.y1);
+    into.forEach((e, k) => {
+      const y = e.mid + (k - (into.length - 1) / 2) * LANE_GAP;
+      routes.set(e.id, {
+        d: rounded([[e.x1, e.y1], [e.x, e.y1], [e.x, y], [e.entry - HEAD_MITER - 1, y]]),
+        head: chevron(e.entry, y, "right"),
+        tip: { x: e.entry, y, dir: "right" },
+      });
+    });
+  }
+  return { routes, labelRoom };
 }
 

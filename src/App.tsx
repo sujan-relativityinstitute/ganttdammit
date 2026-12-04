@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatShort } from "./entry/dateFormat";
+import { toMspdi } from "./interchange/mspdi";
 import { openStore, type Project, type ProjectStore } from "./data";
 import { openBundleFromFile, saveBlobToFile, saveBundleToFile } from "./data/files";
 import { Chart, type ChartApi, type ZoomLevel } from "./chart/Chart";
@@ -172,6 +173,22 @@ export default function App() {
   }, [naming]); // View switches: gridlines, lighter bars on days off
   const [error, setError] = useState<string | null>(null);
   const [chartApi, setChartApi] = useState<ChartApi | null>(null);
+  // Timeline (the editor) or Overview (the plan summarised for presenting); remembered per browser.
+  const [mode, setMode] = useState<"timeline" | "overview">(() => {
+    try {
+      return localStorage.getItem("gd.mode") === "overview" ? "overview" : "timeline";
+    } catch {
+      return "timeline";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("gd.mode", mode);
+    } catch {
+      /* not remembered */
+    }
+  }, [mode]);
+  const overview = mode === "overview";
   const [history, setHistory] = useState({ canUndo: false, canRedo: false });
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   const undoKey = isMac ? "⌘Z" : "Ctrl+Z";
@@ -322,6 +339,14 @@ export default function App() {
       .catch((e) => report(new Error(`Couldn't copy the chart to the clipboard (${e?.message ?? e}). Use Export… → PNG image instead.`)));
   };
 
+  // Export a Microsoft Project XML file (MSPDI; interchange/mspdi.ts) that Project opens as is.
+  const onExportMsp = run(async (s) => {
+    if (!current) return;
+    const xml = toMspdi(await s.exportProject(current.id));
+    const base = current.name.replace(/[^\w\- ]+/g, "_") || "project";
+    await saveBlobToFile(new Blob([xml], { type: "application/xml" }), `${base}.xml`, { name: "Microsoft Project XML", ext: "xml" });
+  });
+
   const onImport = run(async (s) => {
     const bundle = await openBundleFromFile();
     if (!bundle) return;
@@ -380,7 +405,15 @@ export default function App() {
           <Icon name="redo" />
         </button>
         <span className="sep" />
-        <ExportMenu disabled={!current} onPng={onExportImage("png")} onCopy={onCopyImage} onPdf={onExportImage("pdf")} onFile={onExport} />
+        <div className="zoom mode-switch" role="group" aria-label="View">
+          {(["timeline", "overview"] as const).map((m) => (
+            <button key={m} className={m === mode ? "active" : ""} aria-pressed={m === mode} title={m === "timeline" ? "The plan, to edit" : "The plan summarised, for presenting"} onClick={() => setMode(m)}>
+              {m === "timeline" ? "Timeline" : "Overview"}
+            </button>
+          ))}
+        </div>
+        <span className="sep" />
+        <ExportMenu disabled={!current} onPng={onExportImage("png")} onCopy={onCopyImage} onPdf={onExportImage("pdf")} onFile={onExport} onMsp={onExportMsp} />
         {/* plan analysis: its own group, apart from the scale on the right */}
         <span className="sep" />
         {/* Baseline: a toggle like Critical path. With no baseline yet, the first click saves today's
@@ -390,7 +423,7 @@ export default function App() {
           type="button"
           className={`baseline-btn${showBaseline && hasBase ? " on" : ""}`}
           aria-pressed={showBaseline && hasBase}
-          disabled={!current || !chartApi}
+          disabled={!current || !chartApi || overview}
           title={!hasBase ? "Save today's plan as the baseline, and show it" : showBaseline ? "Hide the baseline" : "Show the baseline: grey bars at its dates"}
           onClick={() => {
             if (!hasBase) {
@@ -431,6 +464,7 @@ export default function App() {
           type="button"
           className={`crit-toggle${showCritical ? " on" : ""}`}
           aria-pressed={showCritical}
+          disabled={overview}
           title={showCritical ? "Hide the critical path" : "Show the critical path: the tasks that drive the end date"}
           onClick={() => setShowCritical((v) => !v)}
         >
@@ -442,7 +476,7 @@ export default function App() {
           className="icon-btn fit-btn"
           title="Fit the whole plan on screen"
           aria-label="Fit to screen"
-          disabled={!current || !chartApi}
+          disabled={!current || !chartApi || overview}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             const z = chartApi?.fit();
@@ -453,7 +487,7 @@ export default function App() {
         >
           <Icon name="fit" />
         </button>
-        <div className="zoom-control">
+        <div className={`zoom-control${overview ? " off" : ""}`}>
           <div className="zoom" role="group" aria-label="Timeline scale">
             {(["day", "week", "month"] as const).map((z) => (
               <button key={z} className={z === zoom ? "active" : ""} onClick={() => setZoom(z)}>
@@ -513,6 +547,8 @@ export default function App() {
             onBaseline={onBaselineInfo}
             density={density}
             hoverDates={view.hoverDates}
+            mode={mode}
+            projectName={current?.name ?? ""}
             zoomLevel={zoom}
             zoomValue={zoomValue}
             onPinch={onPinch}
@@ -535,7 +571,7 @@ export default function App() {
 }
 
 /** Export: a small menu under the button, PNG and PDF of the chart, or the project file. */
-function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile }: { disabled: boolean; onPng: () => void; onCopy: () => void; onPdf: () => void; onFile: () => void }) {
+function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile, onMsp }: { disabled: boolean; onPng: () => void; onCopy: () => void; onPdf: () => void; onFile: () => void; onMsp: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -573,6 +609,9 @@ function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile }: { disabled: bool
           <hr role="separator" />
           <button type="button" role="menuitem" onClick={pick(onFile)}>
             Project file<span>.gantt.json, to import later</span>
+          </button>
+          <button type="button" role="menuitem" onClick={pick(onMsp)}>
+            MS Project file<span>.xml, opens in Microsoft Project</span>
           </button>
         </div>
       )}

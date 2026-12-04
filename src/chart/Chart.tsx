@@ -35,6 +35,9 @@ import {
   type LinkType,
   type Project,
 } from "../model/project";
+import { buildOverview } from "../model/overview";
+import { OverviewView } from "./Overview";
+import { drawOverview } from "./exportOverview";
 import { baselineOf, baselineTakenAt, endVariance, hasBaseline, varianceText } from "../model/baseline";
 import { criticalPath } from "../model/critical";
 import { parseOutline } from "../entry/pasteOutline";
@@ -138,6 +141,10 @@ interface Props {
   density?: Density;
   /** "Dates on hover" (Preferences → View, off by default): a bar's dates and length, a group's total. */
   hoverDates?: boolean;
+  /** Timeline (the editor) or Overview (the summary for presenting; Overview.tsx). */
+  mode?: "timeline" | "overview";
+  /** The project's name (the Overview names its loose-tasks row after it). */
+  projectName?: string;
 }
 
 /**
@@ -350,7 +357,9 @@ type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
  * a sticky header and a sticky tasklist. All rules live in src/model; this
  * component only renders the project and turns gestures into model ops.
  */
-export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, dateFormat = "mdy", onPinch, onError, onReady, onHistory, showCritical = false, showBaseline = false, onBaseline, density: densityProp = "comfortable", hoverDates = false }: Props) {
+export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progressStep = 10, insertKey = "i", newTaskDays = 5, undoLevels = 30, dateFormat = "mdy", onPinch, onError, onReady, onHistory, showCritical = false, showBaseline = false, onBaseline, density: densityProp = "comfortable", hoverDates = false, mode = "timeline", projectName = "" }: Props) {
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   setDensity(densityProp); // sizes for this render (and the export)
   setNewTaskDays(newTaskDays); // module settings read by createTask and History
   setUndoLevels(undoLevels);
@@ -746,6 +755,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   apiRef.current.exportImage = async (format, name) => {
     const p = proj.current();
     if (!p) return null;
+    if (modeRef.current === "overview") {
+      const c = await drawOverview(buildOverview(p, name), taskColors(p), name);
+      return format === "png" ? canvasToPng(c) : canvasToPdf(c);
+    }
     const canvas = await drawChart({
       name,
       project: p,
@@ -1011,7 +1024,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       // ⌘ on Mac, Ctrl elsewhere, is the "move the task" modifier; the other one is left alone.
       const mod = isMac ? ev.metaKey : ev.ctrlKey;
       const other = isMac ? ev.ctrlKey : ev.metaKey;
-      if (editing || other) return;
+      if (editing || other || modeRef.current === "overview") return; // the Overview isn't edited
       const t = ev.target as HTMLElement | null;
       const typing = !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
       const k = ev.key.toLowerCase();
@@ -1127,7 +1140,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   // (paste-to-timeline, entry/pasteOutline.ts), right after the selected task or at the end.
   useEffect(() => {
     const onPaste = (ev: ClipboardEvent) => {
-      if (editing) return;
+      if (editing || modeRef.current === "overview") return;
       const t = ev.target as HTMLElement | null;
       if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
       const text = ev.clipboardData?.getData("text/plain") ?? "";
@@ -1684,8 +1697,13 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   const hot = new Set(links.filter((l) => focusIds.includes(l.source) || focusIds.includes(l.target)).map((l) => l.id));
   const hoverHot = !!hoverBar && links.some((l) => l.source === hoverBar || l.target === hoverBar);
 
+  // The Overview view: the same plan, summarised for presenting (always live). It lies over the
+  // timeline, which stays mounted (hidden) so its scroll and listeners survive switching back.
+  const overviewView = mode === "overview" ? <OverviewView overview={buildOverview(project, projectName)} colors={colors} /> : null;
+
   return (
-    <div className={`gd-root${barDrag ? " dragging-bar" : ""}${linkDrag ? " linking" : ""}`} style={{ ...(densityVars() as React.CSSProperties), ["--header-h" as any]: `${headerH}px` }}>
+    <div className={`gd-root${barDrag ? " dragging-bar" : ""}${linkDrag ? " linking" : ""}${overviewView ? " ov-on" : ""}`} style={{ ...(densityVars() as React.CSSProperties), ["--header-h" as any]: `${headerH}px` }}>
+    {overviewView}
     <div className="gd-chart" ref={scrollRef}>
       <div
         className="gd-canvas"

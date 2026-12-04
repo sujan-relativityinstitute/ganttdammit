@@ -1,6 +1,6 @@
 # GanttDammit roadmap
 
-A running list of planned features, checked off as they ship. The guiding goal: **a first-draft Gantt at the speed of thought**, with minimal clicks, no popups, and presentation-ready output, for one person building the plan. Release 1 has no collaboration, cost, resource-planning or enterprise features (those are v2 candidates, below). Sold as a one-time desktop app (Tauri) at $10.99 per user, mainly from our own website, with the Microsoft Store and maybe the Mac App Store as extra channels (see Pricing and sales below).
+A running list of planned features, checked off as they ship. The guiding goal: **a first-draft Gantt at the speed of thought**, with minimal clicks, no popups, and presentation-ready output, for one person building the plan. Release 1 has no collaboration, cost, resource-planning or enterprise features (those are v2 candidates, below). Sold as a one-time desktop app (Tauri) at **$19.99** per user (50% off, $9.99, for the first 500 buyers), mainly from our own website, with the Microsoft Store and maybe the Mac App Store as extra channels (see Pricing and sales below).
 
 `[x]` done · `[~]` in progress · `[ ]` planned
 
@@ -71,13 +71,14 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [ ] Bulk shift a multi-selection (e.g. slide a phase two weeks)
 
 ## Output (the presentation half)
-- [ ] **Executive roadmap view** (like Microsoft Project's Roadmap): a one-click, presentation-ready summary of the current project for upper management
-  - Pick what goes on it: flag tasks, groups and milestones as "on roadmap" (e.g. a ⭐ toggle in the row menu, or a column); everything else stays hidden
-  - Rows = the chosen groups (phases / workstreams), with owner; bars = flagged items, labelled inside the bar, colour = status or phase
-  - **Key dates** strip across the top for flagged milestones (pins with labels), plus per-row milestone pins
-  - Status markers on items (done ✓, at risk !, in progress –), derived from progress and dates
-  - Stays linked to the plan: dates and progress update live; no separate copy to maintain
-  - Clean timeline (weeks / months), today line, zoom; exports with the other outputs (PNG / PDF / slide)
+- [x] **Overview** (Timeline | Overview in the toolbar; the executive roadmap-style view, named Overview so "Roadmap" stays free for a v2 several-projects view): the plan summarised for presenting, built automatically, always live
+  - Rows from the plan's own structure: each top-level group is a row, its inner groups and tasks are the bars (anything deeper rolls up); loose top-level tasks share a row named after the project; a plan with no groups is one row, packed into as few lines as fit
+  - Key-dates strip with every milestone (pinned ones marked "deadline"); milestones also in their rows; quarters and months; today line
+  - Facts only: dates, the filled part for % done, ✓ at 100%, % where it fits; names only where they fit (hover shows them). No judgement of delays or slips: that's the PM's call
+  - Export: Copy image / PNG / PDF as a 16:9 slide with title, "As of" date, legend and logo; follows light or dark
+- [ ] v2: ⭐ "on Overview" include/exclude per item (about half a day)
+- [ ] v2: a short note the PM writes on an Overview item ("Supplier delay, recovering in April")
+- [ ] v2: rows by region or by owner; several projects on one view (a portfolio "Roadmap"); several saved Overviews per project; Now / Next / Later layout
 - [x] Copy image (Export menu): the PNG on the clipboard, to paste into slides, email or chat
 - [x] Export PNG / PDF, presentation-proportioned, in the current theme (light or dark); follows the tasklist columns, owner names and gridlines settings; logo and wordmark top right
 - [ ] Export SVG (vector); a vector PDF with selectable text
@@ -87,7 +88,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 
 ## Interchange
 - [x] Paste-to-timeline: indented / bulleted / numbered lists and Markdown headings, and spreadsheet rows (by header or guessed, MS Project formats), become nested tasks; undated ones chain; one undo step
-- [ ] MS Project XML (MSPDI) export, then import
+- [x] MS Project XML (MSPDI) export and import: tasks, nesting, dates, lengths, % done, milestones, all link kinds and lags, owners, pins, placed dates, baseline, calendars as regions (not tested in Microsoft Project itself yet)
 - [ ] CSV / Excel export
 
 ## Planning depth
@@ -107,14 +108,14 @@ A running list of planned features, checked off as they ship. The guiding goal: 
   - **If we sell on the Mac App Store**, all of this has to work inside Apple's sandbox, which restricts writing files next to one the user opened (lock files, conflict copies, `.bak`): plan for security-scoped bookmarks or a single-package project format from the start.
   - **Atomic saves:** write to a temporary file in the same folder, flush it to disk, then rename it over the original, so a sync that catches a save partway through can't corrupt the project. Keep the previous version as a `.bak` (plus the autosave/backups item above).
 - [ ] Store builds and purchase (Mac App Store, Microsoft Store, Play Store)
-- [ ] **Licensing that works offline** (decided 2026-12-03; build with the desktop app). Direct sales get a **signed license key** (or a `.license` file): who bought it, purchase ID, date, and the major version it covers, signed with our private key. The app carries the public key and checks it locally: **no server contact on activation or at startup**, so locked-down factory and enterprise machines work (paste the key, or bring the file over on a USB stick). Not tied to a machine: one person, all their devices. Major-version upgrades are new keys, checked the same way. Trade-off accepted: a leaked key can't be revoked offline (at $10.99, a support-free app that always starts matters more); a later version could add an optional, never-blocking check when online. Store copies (Mac App Store, Microsoft Store) use the stores' own licensing, which also works offline.
+- [ ] **Licensing that works offline** (decided 2026-12-03; build with the desktop app). Direct sales get a **signed license key** (or a `.license` file): who bought it, purchase ID, date, and the major version it covers, signed with our private key. The app carries the public key and checks it locally: **no server contact on activation or at startup**, so locked-down factory and enterprise machines work (paste the key, or bring the file over on a USB stick). Not tied to a machine: one person, all their devices. Major-version upgrades are new keys, checked the same way. Trade-off accepted: a leaked key can't be revoked offline (at $19.99, a support-free app that always starts matters more); a later version could add an optional, never-blocking check when online. Store copies (Mac App Store, Microsoft Store) use the stores' own licensing, which also works offline.
 
-### Pricing and sales (decided 2026-12-02; details in PRODUCT/Market Research.md §6c; re-check fees before launch)
-**Price: US $10.99** per user, one-time (raised from $5.99). EU/UK not set yet; suggested **€11.99 / £10.99** (VAT-inclusive). One edition at launch; paid upgrades for major versions about every 2 years.
+### Pricing and sales (decided 2026-12-02, price updated 2026-12-03; details in PRODUCT/Pricing.md and PRODUCT/Market Research.md §6c; re-check fees before launch)
+**Price: US $19.99** per user, one-time (working price set 2026-12-03; earlier $10.99, before that $5.99). No subscription, ever: a one-time price that clearly undercuts the market. **Introductory offer: 50% off ($9.99) for the first 500 buyers**, on our own website. EU/UK not set yet; suggested **€19.99 / £17.99** (VAT-inclusive). One edition at launch; paid upgrades for major versions about every 2 years.
 
-- **Our own website is the main channel**, selling through a merchant of record such as Paddle (5% + 50¢; it handles sales tax and VAT worldwide): about **$9.94** net per sale. That's where the cross-platform license key (Mac, Windows, Chromebook), paid upgrades and the customer relationship live. Evidence from other Mac developers (Rogue Amoeba, Kapeli, a Setapp survey; dated) is that most store buyers follow you to direct sales, and the margin is better.
+- **Our own website is the main channel**, selling through a merchant of record such as Paddle (5% + 50¢; it handles sales tax and VAT worldwide): about **$18.49** net per sale (about $8.99 at the $9.99 intro price, where Paddle takes 10%). That's where the cross-platform license key (Mac, Windows, Chromebook), paid upgrades and the customer relationship live. Evidence from other Mac developers (Rogue Amoeba, Kapeli, a Setapp survey; dated) is that most store buyers follow you to direct sales, and the margin is better.
 - **Microsoft Store: add early.** Cheap to be in, adds trust on Windows; non-game apps can keep 100% using their own payment system (confirm current terms). Tauri supports it.
-- **Mac App Store: optional, for discovery only.** About **$9.34** net (15% with the Small Business Program). Drawbacks for us: no paid upgrades (v2 has to be a new listing), a store purchase can't unlock Windows or Chromebook, and the mandatory sandbox restricts creating the lock file next to a project on a shared drive (see the shared-drive item: if we want this channel, the file/lock design must work inside the sandbox from day one).
+- **Mac App Store: optional, for discovery only.** About **$16.99** net (15% with the Small Business Program). Drawbacks for us: no paid upgrades (v2 has to be a new listing), a store purchase can't unlock Windows or Chromebook, and the mandatory sandbox restricts creating the lock file next to a project on a shared drive (see the shared-drive item: if we want this channel, the file/lock design must work inside the sandbox from day one).
 - **Chromebook:** Google Play (Android/PWA) or the web; to decide.
 - **Most discovery will happen outside the stores:** search ("Gantt chart maker", "MS Project alternative", "Gantt with regional holidays"), comparison pages, Product Hunt, Reddit (project-management and hardware/manufacturing communities), short "fewest clicks" demo videos.
 - **Tax:** US prices exclude sales tax; EU/UK prices include ~20% VAT, which comes off before any fee.
@@ -123,12 +124,12 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 Why regions work the way they do, and what to say about them. Pricing changes often: re-check before quoting it.
 
 - **Others tie calendars to people.** Wrike (task schedules follow the assignee), GanttPRO and OmniPlan (personal resource calendars), Primavera P6 (resource calendars), and MS Project (project → task → resource calendars, layered). To make a factory's festival count, you first model the people, or invent placeholder "users". That's slow and roundabout, the opposite of a quick first draft. **GanttDammit ties a calendar to a place:** set a region on a phase, done.
-- **Higher tiers and seats are expensive for the feature.** Wrike's task-level schedules are Pinnacle/Apex only (not Free, Team or Business). MS Project is $10 / $30 / $55 per user per month (desktop app from Plan 3; Plan 5 off sale from May 2026). P6 is about £244 per user per month with a 25-user minimum (Oracle UK list). **GanttDammit: $5 once.**
+- **Higher tiers and seats are expensive for the feature.** Wrike's task-level schedules are Pinnacle/Apex only (not Free, Team or Business). MS Project is $10 / $30 / $55 per user per month (desktop app from Plan 3; Plan 5 off sale from May 2026). P6 is about £244 per user per month with a 25-user minimum (Oracle UK list). **GanttDammit: $19.99 once.**
 - **The simple tools don't do it at all.** Smartsheet: one calendar per sheet (its own community suggests splitting the project into sheets). monday.com: working days for the whole account, and holidays reportedly don't affect Gantt durations. Asana: holidays aren't excluded from working days (open request since 2018). TeamGantt: company holidays only.
 - **Seeing it.** No tool we found shades each region's own days off in just its rows. "Not found" isn't proof: check a couple hands-on before claiming it in marketing.
 - **Dates move only when you act.** Wrike users complain that schedule changes push their timelines with no way to lock them.
 - **Hourly calendars: not doing.** A niche (MS Project and OmniPlan schedule in hours); day granularity is right for a first-draft planning tool.
-- **Where we're behind (be ready for it):** regions only on groups for now; no people or workload views (by design); no time zones; no built-in country holiday lists yet; no MS Project import or export.
+- **Where we're behind (be ready for it):** regions only on groups for now; no people or workload views (by design); no time zones; no built-in country holiday lists yet.
 
 ## Later: v2 candidates (~2028, if v1 sells and customers ask)
 Not in release 1. Revisit about two years after launch, if v1 takes off and there's demand. Release 1 avoids choices that would block these (tasks keep stable ids; edits are saved as small change sets, a good base for syncing).

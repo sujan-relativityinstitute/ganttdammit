@@ -457,3 +457,7 @@ html, body, #root { height: 100%; margin: 0; }
   background: var(--bg); color: var(--accent);
 }
 .toolbar .baseline-split .baseline-reset:hover { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+.project-menu .menu-note { margin-left: auto; padding-left: 12px; font-size: 11px; color: var(--muted); }
+
+/* Timeline | Overview: the same look as Day/Week/Month; the scale doesn't apply to the Overview */
+.zoom-control.off { opacity: 0.4; pointer-events: none; }

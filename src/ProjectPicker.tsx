@@ -181,7 +181,7 @@ export function ProjectPicker(props: {
               }}
             >
               <span className="check" />
-              Open a project file…
+              Open a project file…<span className="menu-note">GanttDammit or MS Project</span>
             </li>
           )}
           {current && hasBaseline && onSetBaseline && onClearBaseline && (

@@ -1,5 +1,11 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { parseBundle } from "./bundle";
+import { fromMspdi, isMspdi } from "../interchange/mspdi";
+
+/** A GanttDammit project file, or a Microsoft Project XML file (MSPDI), told apart by content. */
+function readProjectFile(text: string, fileName: string): ProjectBundle {
+  return isMspdi(text) ? fromMspdi(text, fileName.replace(/\.[^.]+$/, "")) : parseBundle(text);
+}
 import type { ProjectBundle } from "./types";
 
 const EXT = "gantt.json";
@@ -36,22 +42,22 @@ export async function openBundleFromFile(): Promise<ProjectBundle | null> {
     const path = await open({
       multiple: false,
       directory: false,
-      filters: [{ name: "GanttDammit project", extensions: ["json"] }],
+      filters: [{ name: "GanttDammit or Microsoft Project file", extensions: ["json", "xml"] }],
     });
     if (!path) return null;
-    return parseBundle(await readTextFile(path));
+    return readProjectFile(await readTextFile(path), String(path).split(/[\\/]/).pop() ?? "");
   }
 
   return new Promise((resolve, reject) => {
     const input = Object.assign(document.createElement("input"), {
       type: "file",
-      accept: ".json,application/json",
+      accept: ".json,application/json,.xml,text/xml,application/xml", // ours, or Microsoft Project XML
     });
     input.onchange = async () => {
       const file = input.files?.[0];
       if (!file) return resolve(null);
       try {
-        resolve(parseBundle(await file.text()));
+        resolve(readProjectFile(await file.text(), file.name));
       } catch (e) {
         reject(e);
       }

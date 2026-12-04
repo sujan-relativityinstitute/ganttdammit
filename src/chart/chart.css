@@ -588,3 +588,46 @@ body.gd-edge-held .gd-link-zone { display: none; }
    polygon's opacity, so where fill and outline overlap it doesn't darken */
 .gd-ghost-ms polygon { fill: var(--fg); stroke: var(--fg); stroke-width: 2.5; stroke-linejoin: round; opacity: 0.34; }
 .gd-ghost-ms.open polygon { fill: none; }
+
+/* ---- Overview (Overview.tsx): the plan summarised for presenting ---- */
+.ov-root { position: absolute; inset: 0; overflow: auto; background: var(--bg); padding: 12px 20px 20px; color: var(--fg); }
+.ov-empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; }
+.ov-head { position: relative; height: 48px; border-bottom: 1px solid var(--border); }
+.ov-q { position: absolute; top: 4px; height: 20px; padding-left: 6px; font-size: 12px; font-weight: 700; border-left: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
+.ov-mo { position: absolute; top: 26px; height: 20px; text-align: center; font-size: 12px; color: var(--muted); border-left: 1px solid var(--grid); }
+.ov-kd { position: relative; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--fg) 2%, var(--bg)); }
+.ov-kd-label { position: absolute; left: 0; top: 14px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.ov-pin { position: absolute; top: 8px; width: 0; }
+.ov-pin .ov-dia { position: absolute; left: -6px; top: 0; }
+.ov-pin-label { position: absolute; transform: translateX(-50%); white-space: nowrap; font-size: 12px; color: var(--fg); }
+.ov-pin-label b { margin-left: 4px; }
+.ov-pin-label i { font-style: normal; color: var(--muted); font-size: 11px; margin-left: 2px; }
+.ov-dia { display: inline-block; width: 12px; height: 12px; box-sizing: border-box; border: 3px solid var(--c, var(--milestone)); border-radius: 2px; transform: rotate(45deg); background: var(--bg); }
+.ov-pin.done .ov-dia, .ov-ms.done .ov-dia { background: var(--c, var(--milestone)); }
+.pinned > .ov-dia, .ov-dia.pinned { border-radius: 50%; transform: none; }
+.ov-rows { position: relative; }
+.ov-row { position: relative; border-bottom: 1px solid var(--grid); }
+.ov-row-label { position: absolute; left: 0; top: 10px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+.ov-row-label b { font-size: 15px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-bar {
+  position: absolute; display: flex; align-items: center; overflow: hidden; border-radius: 7px; z-index: 1;
+  background: color-mix(in srgb, var(--c) 45%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, var(--bg));
+}
+.ov-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c); }
+.ov-bar-name { position: relative; padding-left: 10px; font-size: 13px; font-weight: 600; white-space: nowrap; color: #fff; text-shadow: 0 0 2px rgba(0, 0, 0, 0.3); }
+.ov-bar-name.on-tint { color: var(--fg); text-shadow: none; }
+.ov-pct { position: absolute; right: 8px; font-size: 11px; color: var(--fg); opacity: 0.75; }
+.ov-check { position: absolute; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: #2f9e5b; color: #fff; font-size: 11px; font-weight: 700; }
+.ov-check.legend { position: static; }
+.ov-ms { position: absolute; z-index: 2; width: 0; height: 0; }
+.ov-ms .ov-dia { position: absolute; left: -6px; top: -6px; }
+.ov-ms-label { position: absolute; left: 12px; top: -8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.ov-today { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--today); z-index: 3; pointer-events: none; }
+.ov-today span { position: absolute; left: 4px; top: 0; font-size: 11px; font-weight: 700; color: var(--today); }
+.ov-elapsed { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--today) 6%, transparent); pointer-events: none; }
+.ov-legend { display: flex; flex-wrap: wrap; gap: 18px; padding-top: 12px; font-size: 12px; color: var(--muted); align-items: center; }
+.ov-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.ov-sw { display: inline-block; width: 26px; height: 10px; border-radius: 3px; background: linear-gradient(90deg, var(--c-purple, #8b6cf0) 55%, color-mix(in srgb, var(--c-purple, #8b6cf0) 45%, var(--bg)) 55%); }
+.ov-dia.legend { width: 10px; height: 10px; border-width: 2px; }
+.ov-root { z-index: 20; }
+.gd-root.ov-on > :not(.ov-root) { visibility: hidden; }

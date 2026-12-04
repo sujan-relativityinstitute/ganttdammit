@@ -370,6 +370,7 @@ html, body, #root { height: 100%; margin: 0; }
   position: fixed; z-index: 100; transform: translateX(-50%); max-width: 280px;
   padding: 4px 8px; border-radius: 6px; background: var(--tip-bg); color: var(--tip-fg); border: 1px solid var(--tip-border);
   font-size: 11px; line-height: 1.35; pointer-events: none; box-shadow: 0 2px 6px color-mix(in srgb, var(--shadow) 60%, transparent);
+  text-wrap: balance; /* a note that wraps splits evenly: never one word alone on its own line */
   animation: gd-tip-in 0.1s ease-out;
 }
 .gd-tooltip.above { transform: translate(-50%, -100%); }
@@ -460,4 +461,3 @@ html, body, #root { height: 100%; margin: 0; }
 .project-menu .menu-note { margin-left: auto; padding-left: 12px; font-size: 11px; color: var(--muted); }
 
 /* Timeline | Overview: the same look as Day/Week/Month; the scale doesn't apply to the Overview */
-.zoom-control.off { opacity: 0.4; pointer-events: none; }

@@ -155,8 +155,10 @@ interface Props {
 export type Density = "comfortable" | "compact";
 const DENSITY = {
   //            row  bar  diamond  pin ring  pin  bracket top / height  holiday name top / height / font
-  comfortable: { row: 30, bar: 22, ms: 15, ring: 14, pin: 10, bTop: 8, bH: 15, holTop: 2, holH: 10, holFont: 9 },
-  compact: { row: 24, bar: 16, ms: 12, ring: 11, pin: 8, bTop: 5, bH: 11, holTop: 1, holH: 9, holFont: 8 },
+  //            link line, the dashed stretch behind bars, arrowhead half-width / length,
+  //            lane: the even spacing between neighbouring links (room for an arrowhead beside a line)
+  comfortable: { row: 30, bar: 22, ms: 15, ring: 14, pin: 10, bTop: 8, bH: 15, holTop: 2, holH: 10, holFont: 9, link: 2, linkBehind: 1.5, headA: 3, headB: 5, lane: 10 },
+  compact: { row: 24, bar: 16, ms: 12, ring: 11, pin: 8, bTop: 5, bH: 11, holTop: 1, holH: 9, holFont: 8, link: 1.5, linkBehind: 1, headA: 2.5, headB: 4, lane: 8 },
 };
 export let ROW_H = 30;
 export let BAR_H = 22;
@@ -179,6 +181,15 @@ export function setDensity(d: Density) {
   BRACKET_TOP = v.bTop;
   BRACKET_H = v.bH;
   PIN_RING = v.ring;
+  LINK_W = v.link;
+  LINK_BEHIND_W = v.linkBehind;
+  HEAD_A = v.headA;
+  HEAD_B = v.headB;
+  HEAD_W = v.link;
+  HEAD_MITER = HEAD_W / 2 / Math.sin(Math.atan(HEAD_A / HEAD_B));
+  LANE_GAP = v.lane;
+  CHANNEL_GAP = LANE_GAP - 0.5;
+  SIDE_RUN = 4 * LANE_GAP;
 }
 /** The CSS side of the density. */
 function densityVars(): Record<string, string> {
@@ -186,6 +197,7 @@ function densityVars(): Record<string, string> {
   return {
     "--row-h": `${v.row}px`, "--bar-h": `${v.bar}px`, "--ms-size": `${v.ms}px`, "--pin-ring": `${v.ring}px`, "--pin-h": `${v.pin}px`,
     "--bracket-top": `${v.bTop}px`, "--hol-top": `${v.holTop}px`, "--hol-h": `${v.holH}px`, "--hol-font": `${v.holFont}px`,
+    "--link-w": `${v.link}`, "--link-behind-w": `${v.linkBehind}`,
   };
 }
 const HEADER_H = 50; // two header rows
@@ -2363,7 +2375,12 @@ export type Box = { left: number; right: number; top: number; bottom: number; mi
  * elbows into the relevant end.
  */
 /** Space between the vertical lanes of arrows dropping onto the same bar. */
-const LANE_GAP = 8; // an arrowhead is ~7.7px wide (HEAD_A + stroke): neighbours almost touch
+/**
+ * The even spacing between neighbouring links, everywhere (fanned arrows, lines passing beside
+ * them, channels): set with the density. A little wider than an arrowhead, so a line passing an
+ * arrowhead still shows a gap.
+ */
+let LANE_GAP = 10;
 
 /**
  * Where each vertical-dropping link (finish-to-start, or anything into a
@@ -2398,21 +2415,30 @@ function dropLanes(
       g.forEach((x, k) => out.set(x.id, t.left + t.width / 2 + (k - (g.length - 1) / 2) * gap));
       continue;
     }
+    // A lane apart, never squeezed: those that don't fit on the bar's top (a short bar, or a
+    // zoomed-out view) get no lane, and come in another way (its side) rather than run together.
     const first = t.left + Math.min(DROP_INSET, t.width / 2);
-    const room = Math.max(0, t.right - 4 - first);
-    const gap = g.length > 1 ? Math.min(LANE_GAP, room / (g.length - 1)) : 0;
-    g.forEach((x, k) => out.set(x.id, first + k * gap));
+    g.forEach((x, k) => {
+      const at = first + k * LANE_GAP;
+      if (k === 0 || at <= t.right - 4) out.set(x.id, at);
+      else out.set(x.id, NaN);
+    });
   }
   return out;
 }
 
-/** Arrowhead size: half-width, length, and the line width (as .gd-link-head in chart.css). */
-const HEAD_A = 3, HEAD_B = 5, HEAD_W = 2;
+/**
+ * Link weights, set with the density (setDensity): the line (and arrowhead stroke), the dashed
+ * stretch behind bars, and the arrowhead's half-width and length (as .gd-link-head in chart.css).
+ * The selected / hovered task's links stay 2px in both, so they still stand out.
+ */
+export let LINK_W = 2, LINK_BEHIND_W = 1.5;
+let HEAD_A = 3, HEAD_B = 5, HEAD_W = 2;
 /**
  * How far a mitred (sharp) chevron's outer point sticks out past its vertex.
  * The vertex is pulled back by this much, so the point just touches the bar.
  */
-const HEAD_MITER = HEAD_W / 2 / Math.sin(Math.atan(HEAD_A / HEAD_B));
+let HEAD_MITER = HEAD_W / 2 / Math.sin(Math.atan(HEAD_A / HEAD_B));
 
 /** Open (line-drawn) arrowhead, sharp, with its very point at (x, y), pointing `dir`. */
 function chevron(x: number, y: number, dir: "down" | "up" | "left" | "right"): string {
@@ -2506,17 +2532,15 @@ function pinNote(p: Project, id: Id): string {
 
 /** A bar's hover note while the critical path shows. */
 const slackNote = (s: number | undefined) =>
-  s === undefined || !Number.isFinite(s) ? undefined : s === 0 ? "Critical: a day late here is a day late at the end" : `${s} working day${s === 1 ? "" : "s"} of slack`;
+  s === undefined || !Number.isFinite(s) ? undefined : s === 0 ? "Critical: a day late here delays the end" : `${s} working day${s === 1 ? "" : "s"} of slack`;
 
 /** A link's drawn route: the line, its arrowhead, and the arrow's point (for the remove ✕). */
 type Route = { d: string; head: string; tip: Tip };
 /** Clearance kept around bars, and between two links' vertical runs (same as fanned arrows). */
 const BAR_MARGIN = 4;
-const CHANNEL_GAP = LANE_GAP - 0.5;
-/** How far past its usual spot an arrow may land on a target's top and still read as gating its start. */
-const NEAR_START = 3 * LANE_GAP;
+let CHANNEL_GAP = LANE_GAP - 0.5;
 /** A side entry's horizontal run into the target, at least, where there's room. */
-const SIDE_RUN = 4 * LANE_GAP;
+let SIDE_RUN = 4 * LANE_GAP;
 
 /**
  * Routes every link so each one reads unambiguously: where it starts, where it ends, and
@@ -2525,20 +2549,14 @@ const SIDE_RUN = 4 * LANE_GAP;
  * Obstacles: plain bars, milestone diamonds and task names (with BAR_MARGIN around them)
  *   in any row but the link's own two. A vertical run may not pass through one or along
  *   its end. Group brackets are open, so not obstacles (their names are).
- * Finish-to-start (and anything into a milestone), first clear option wins:
- *   1. Drop onto the target's top (its fanned lane when several land on it; rising onto
- *      its bottom when the target is above).
- *   2. Side entry: down a clear column in the gap before the target, then into its left
- *      end (a diamond's left point). Columns are tried from the target back toward the
- *      source, starting at least SIDE_RUN before the target: a column hugging its start
- *      crowds the arrows dropping onto it, and a long run in reads as entering from the side.
- *      Only if none is clear there, closer columns.
- *   3. Drop onto the target's top a little further along it, in lane steps, but only
- *      near its start (NEAR_START): the arrow must read as gating the start.
- *   4. The drop near the start anyway, passing under other bars: where it does, that
- *      stretch shows dashed (.gd-links-over). It still misses task names and other links'
- *      columns where it can (names first); a name it can't miss breaks the line around its
- *      letters (the halo on .gd-label). A clear path far along the target is never worth a misleading arrow.
+ * Finish-to-start (and anything into a milestone): the path depends only on where the two
+ *   tasks are, so zooming changes the lengths of the lines, not their shape:
+ *   - room for a bend before the target's start (SIDE_RUN or more): side entry, down a column
+ *     two lanes before the start, then into its left end; several fan apart vertically
+ *   - otherwise: onto the target's top just inside its start (its lane when several land
+ *     on it; rising onto its bottom when the target is above)
+ *   Lines pass behind other bars (that stretch dashed, .gd-links-over) and across names (the
+ *   name's halo breaks the line around its letters); they don't hunt for open space.
  * Start-to-start, finish-to-finish, start-to-finish: they loop out beside the bars; the
  *   loop steps further out until its vertical run is clear.
  * No shared columns: two links' vertical runs that overlap may not be closer than
@@ -2575,13 +2593,9 @@ export function routeLinks(
       for (const r of runs) if (Math.abs(r.x - x) < CHANNEL_GAP && r.hi > lo && r.lo < hi) return false;
       return true;
     };
-    const clearOfNames = (x: number, y0: number, y1: number) => {
+    const clearOfLinks = (x: number, y0: number, y1: number, gap = CHANNEL_GAP) => {
       const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
-      return !obstacles.some((o) => o.name && o.id !== l.source && o.id !== l.target && x > o.left - BAR_MARGIN && x < o.right + BAR_MARGIN && o.bottom > lo && o.top < hi);
-    };
-    const clearOfLinks = (x: number, y0: number, y1: number) => {
-      const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
-      return !runs.some((r) => Math.abs(r.x - x) < CHANNEL_GAP && r.hi > lo && r.lo < hi);
+      return !runs.some((r) => Math.abs(r.x - x) < gap && r.hi > lo && r.lo < hi);
     };
     const take = (x: number, y0: number, y1: number, route: Route) => {
       runs.push({ x, lo: Math.min(y0, y1), hi: Math.max(y0, y1), source: l.source });
@@ -2601,45 +2615,40 @@ export function routeLinks(
         return { d: rounded([[x1, y1], [xd, y1], [xd, end]]), head: chevron(xd, tip, down ? "down" : "up"), tip: { x: xd, y: tip, dir: down ? "down" : "up" } };
       };
       const tipY = (xd: number) => (down ? t.top : t.bottom) + (ms ? (down ? 1 : -1) * Math.abs(xd - centre) : 0);
-      const xd0 = lanes.get(l.id) ?? (ms ? centre : t.left + Math.min(DROP_INSET, t.width / 2));
-      // 1. straight down (or up) onto the target
-      if (clear(xd0, y1, tipY(xd0))) { take(xd0, y1, tipY(xd0), top(xd0)); continue; }
-      // 2. side entry, down a clear column before the target
       const entry = ms ? centre - MS_HALF : t.left;
-      let done = false;
-      const cols: number[] = [];
-      for (let x = entry - SIDE_RUN; x >= x1 + 6; x -= CHANNEL_GAP) cols.push(x);
-      for (let x = entry - 10; x > entry - SIDE_RUN && x >= x1 + 6; x -= CHANNEL_GAP) cols.push(x);
-      for (const x of cols) {
-        if (!clear(x, y1, t.mid)) continue;
-        // drawn at the end, once every side entry into this target is known (they fan apart)
-        take(x, y1, t.mid, { d: "", head: "", tip: { x: entry, y: t.mid, dir: "right" } });
+      // A spot near `start`, a lane at a time (in `order`), within [min, max], whose vertical run
+      // keeps a lane from other links' runs; else `none` (by default `start` itself).
+      const free = (start: number, y0: number, y2: number, min: number, max: number, order: number[], none = start) => {
+        for (const k of order) {
+          const x = start + k * LANE_GAP;
+          if (x < min - 0.01 || x > max + 0.01) continue;
+          if (clearOfLinks(x, y0, y2)) return x;
+        }
+        return none;
+      };
+      // Side entry, when there's room for the bend before the target's start: down a column just
+      // before it, then into its left end. Otherwise straight onto its top near its start. The
+      // choice depends only on where the two tasks are, never on what lies in between: lines
+      // pass behind other bars (dashed there) and across names (which break around them). If every
+      // column in that gap is taken, it drops onto the top instead, when a spot there is clear; failing
+      // both, it shares the side column, so lines only ever join on the way into the same bar.
+      const sideOK = !ms && entry - x1 >= SIDE_RUN;
+      const sideStart = entry - 2 * LANE_GAP;
+      const lane = lanes.get(l.id);
+      const x0 = lane !== undefined && !Number.isNaN(lane) ? lane : ms ? centre : t.left + Math.min(DROP_INSET, t.width / 2);
+      const lo = ms ? t.left + 1 : t.left + 2, hi = ms ? t.right - 1 : Math.max(lo, t.right - 4);
+      const topOrder = [0, 1, 2, 3, 4, 5, 6, -1];
+      let col = sideOK ? free(sideStart, y1, t.mid, x1 + 6, sideStart, [0, -1, -2, -3, -4, -5, -6], NaN) : NaN;
+      if (sideOK && Number.isNaN(col) && Number.isNaN(free(x0, y1, tipY(x0), lo, hi, topOrder, NaN))) col = sides.get(l.target)?.[0]?.x ?? sideStart;
+      if (!Number.isNaN(col)) {
+        take(col, y1, t.mid, { d: "", head: "", tip: { x: entry, y: t.mid, dir: "right" } }); // drawn below, fanned
         const into = sides.get(l.target) ?? [];
-        into.push({ id: l.id, x1, y1, x, entry, mid: t.mid });
+        into.push({ id: l.id, x1, y1, x: col, entry, mid: t.mid });
         sides.set(l.target, into);
-        if (!ms) labelRoom.set(l.target, Math.max(labelRoom.get(l.target) ?? 0, entry - x));
-        done = true;
-        break;
+        labelRoom.set(l.target, Math.max(labelRoom.get(l.target) ?? 0, entry - col));
+        continue;
       }
-      if (done) continue;
-      // 3. onto the target's top a little further along, still near its start
-      const near: number[] = [];
-      if (!ms) for (let x = xd0 + LANE_GAP; x <= Math.min(t.right - 4, xd0 + NEAR_START); x += LANE_GAP) near.push(x);
-      for (const x of near) {
-        if (!clear(x, y1, tipY(x))) continue;
-        take(x, y1, tipY(x), top(x));
-        done = true;
-        break;
-      }
-      if (done) continue;
-      // 4. the drop near the start, under other bars (dashed there). Where it can, it misses task
-      //    names (a line through a name blends into it) and other links' columns; names first.
-      const cands = [xd0, ...near];
-      const xd =
-        cands.find((x) => clearOfNames(x, y1, tipY(x)) && clearOfLinks(x, y1, tipY(x))) ??
-        cands.find((x) => clearOfNames(x, y1, tipY(x))) ??
-        cands.find((x) => clearOfLinks(x, y1, tipY(x))) ??
-        xd0;
+      const xd = free(x0, y1, tipY(x0), lo, hi, topOrder);
       take(xd, y1, tipY(xd), top(xd));
       continue;
     }
@@ -2667,7 +2676,7 @@ export function routeLinks(
   for (const into of sides.values()) {
     into.sort((a, b) => (a.y1 < a.mid) === (b.y1 < b.mid) ? (a.y1 < a.mid ? b.x - a.x : a.x - b.x) : a.y1 - b.y1);
     into.forEach((e, k) => {
-      const y = e.mid + (k - (into.length - 1) / 2) * LANE_GAP;
+      const y = e.mid + (k - (into.length - 1) / 2) * Math.min(LANE_GAP, (BAR_H - 4) / Math.max(1, into.length - 1)); // within the bar's height
       routes.set(e.id, {
         d: rounded([[e.x1, e.y1], [e.x, e.y1], [e.x, y], [e.entry - HEAD_MITER - 1, y]]),
         head: chevron(e.entry, y, "right"),

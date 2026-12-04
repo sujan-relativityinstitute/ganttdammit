@@ -414,7 +414,9 @@ export default function App() {
         </div>
         <span className="sep" />
         <ExportMenu disabled={!current} onPng={onExportImage("png")} onCopy={onCopyImage} onPdf={onExportImage("pdf")} onFile={onExport} onMsp={onExportMsp} />
-        {/* plan analysis: its own group, apart from the scale on the right */}
+        {/* plan analysis: its own group, apart from the scale on the right. None of it, nor the
+            scale, applies to the Overview, so there it's left out rather than greyed out. */}
+        {!overview && (<>
         <span className="sep" />
         {/* Baseline: a toggle like Critical path. With no baseline yet, the first click saves today's
             plan as one (and shows it); Set again / Clear are in the project ▾ menu. */}
@@ -423,7 +425,7 @@ export default function App() {
           type="button"
           className={`baseline-btn${showBaseline && hasBase ? " on" : ""}`}
           aria-pressed={showBaseline && hasBase}
-          disabled={!current || !chartApi || overview}
+          disabled={!current || !chartApi}
           title={!hasBase ? "Save today's plan as the baseline, and show it" : showBaseline ? "Hide the baseline" : "Show the baseline: grey bars at its dates"}
           onClick={() => {
             if (!hasBase) {
@@ -464,19 +466,20 @@ export default function App() {
           type="button"
           className={`crit-toggle${showCritical ? " on" : ""}`}
           aria-pressed={showCritical}
-          disabled={overview}
           title={showCritical ? "Hide the critical path" : "Show the critical path: the tasks that drive the end date"}
           onClick={() => setShowCritical((v) => !v)}
         >
           Critical path
         </button>
+        </>)}
         <span className="spacer" />
+        {!overview && (<>
         {/* the scale, used all the time, nearer the work; Settings in the corner */}
         <button
           className="icon-btn fit-btn"
           title="Fit the whole plan on screen"
           aria-label="Fit to screen"
-          disabled={!current || !chartApi || overview}
+          disabled={!current || !chartApi}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             const z = chartApi?.fit();
@@ -487,7 +490,7 @@ export default function App() {
         >
           <Icon name="fit" />
         </button>
-        <div className={`zoom-control${overview ? " off" : ""}`}>
+        <div className="zoom-control">
           <div className="zoom" role="group" aria-label="Timeline scale">
             {(["day", "week", "month"] as const).map((z) => (
               <button key={z} className={z === zoom ? "active" : ""} onClick={() => setZoom(z)}>
@@ -507,6 +510,7 @@ export default function App() {
             onChange={(e) => setZoomValue(Number(e.target.value))}
           />
         </div>
+        </>)}
         <Preferences calendar={calendar} onCalendar={setCalendar} view={view} onView={setView} progressStep={progressStep} onProgressStep={setProgressStep} insertKey={insertKey} onInsertKey={setInsertKey} newTaskDays={newTaskDays} onNewTaskDays={setNewTaskDays} undoLevels={undoLevels} onUndoLevels={setUndoLevels} dateFormat={dateFormat} onDateFormat={setDateFormat} theme={themePref} onTheme={setThemePref} density={density} onDensity={setDensityPref} />
       </header>
 

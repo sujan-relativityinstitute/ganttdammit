@@ -3,7 +3,7 @@ import { addDays, daysBetween, inTaskRegion, isDone, isMilestone, nameWithRegion
 import { formatDate } from "../entry/dateFormat";
 import { BRAND_GAP, WORDMARK_FONT, WORDMARK_WEIGHT, logoUrl, wordmark } from "../brand";
 import { DAY_OFF_WIDTH, makeAxis, scaleRows, type ZoomLevel } from "./scale";
-import { BAR_H, BRACKET_TOP, GHOST_H, GHOST_SKEW, HOL_TAG_TOP, MS_GHOST_RAISE, ghostDrop, milestoneShadow, MS_HALF, MS_SIZE, PIN_RING, ROW_H, bracketPath, routeLinks, type Box } from "./Chart";
+import { LINK_BEHIND_W, LINK_W, BAR_H, BRACKET_TOP, GHOST_H, GHOST_SKEW, HOL_TAG_TOP, MS_GHOST_RAISE, ghostDrop, milestoneShadow, MS_HALF, MS_SIZE, PIN_RING, ROW_H, bracketPath, routeLinks, type Box } from "./Chart";
 import { holidayTags } from "./holidayTags";
 import { criticalPath } from "../model/critical";
 import { pinOverrun } from "../model/schedule";
@@ -432,7 +432,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
   }
   const { routes, labelRoom } = routeLinks(links, box, (id) => isMilestone(p, id), obstacles);
   const drawLinks = (dashed: boolean) => {
-    ctx.lineWidth = dashed ? 1.5 : 2;
+    ctx.lineWidth = dashed ? LINK_BEHIND_W : LINK_W; // with the density, as on screen
     ctx.setLineDash(dashed ? [3, 3] : []);
     ctx.lineJoin = "miter";
     for (const [lid, r] of routes) {

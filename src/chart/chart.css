@@ -477,21 +477,22 @@ body.gd-col-resizing, body.gd-col-resizing * { cursor: col-resize !important; us
 .gd-links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 1; }
 /* the stretches of links that pass behind bars, shown over them (clipped to the bars) */
 .gd-links-over { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 3; }
-.gd-links-over path { fill: none; stroke: var(--link); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0.85; }
+.gd-links-over path { fill: none; stroke: var(--link); stroke-width: var(--link-behind-w, 1.5); stroke-dasharray: 3 3; opacity: 0.85; }
 /* the selected / hovered task's links: solid, over everything, in the gating bar's full colour; hovering fades the rest */
 .gd-links-over .hot path, .gd-links-over .hot polyline { fill: none; stroke: var(--hc, var(--accent)); stroke-width: 2; stroke-dasharray: none; opacity: 1; }
 .gd-links-over .hot polyline { stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; }
 .gd-link.hot { --c: var(--hc, var(--accent)); }
+.gd-link.hot .gd-link-line, .gd-link.hot .gd-link-head { stroke-width: 2; }
 .gd-links.focus .gd-link:not(.hot) { opacity: 0.3; }
 .gd-links .gd-link { transition: opacity 0.12s; }
 .gd-link { --c: var(--link); }
 .gd-link:hover { --c: var(--accent); }
 .gd-link-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
-.gd-link-line { fill: none; stroke: var(--c); stroke-width: 2; }
-.gd-link-head { fill: none; stroke: var(--c); stroke-width: 2; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; pointer-events: stroke; cursor: pointer; } /* open chevron with a sharp point (HEAD_* in Chart.tsx) */
+.gd-link-line { fill: none; stroke: var(--c); stroke-width: var(--link-w, 2); }
+.gd-link-head { fill: none; stroke: var(--c); stroke-width: var(--link-w, 2); stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; pointer-events: stroke; cursor: pointer; } /* open chevron with a sharp point (HEAD_* in Chart.tsx) */
 .gd-link-end { cursor: pointer; }
 .gd-link-end-hit { fill: transparent; pointer-events: all; }
-.gd-link-x { fill: none; stroke: #d1242f; stroke-width: 2; stroke-linecap: round; opacity: 0; pointer-events: none; }
+.gd-link-x { fill: none; stroke: #d1242f; stroke-width: var(--link-w, 2); stroke-linecap: round; opacity: 0; pointer-events: none; }
 .gd-link-end:hover .gd-link-x { opacity: 1; }
 .gd-link.ending .gd-link-head { opacity: 0; } /* the arrowhead becomes the red ✕ */
 /* the arrowheads' remove targets, over the bars (and their start connectors) */
@@ -522,6 +523,8 @@ body.gd-edge-held .gd-link-zone { display: none; }
 .gd-bar.name-yields .gd-bar-text { visibility: hidden; }
 /* During any bar drag (or edge hold), the progress triangle is hidden and inert. */
 .gd-root.dragging-bar .gd-progress-handle { display: none; }
+/* ...and so is the hover checkbox, even when the pointer runs on past a gate onto a name. */
+.gd-root.dragging-bar .gd-check:not(.on), body.gd-edge-held .gd-check:not(.on), body.gd-bar-held .gd-check:not(.on) { opacity: 0 !important; pointer-events: none; }
 /* Drawing a link: no hand cursor, progress triangle or hover checkbox on the bars;
    the bar it would land on gets the selected outline. */
 .gd-root.linking, .gd-root.linking * { cursor: default !important; }

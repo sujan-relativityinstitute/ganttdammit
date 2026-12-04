@@ -43,7 +43,8 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Regions: per-region working days and holidays, set on groups; calendar saved with the project
 - [x] A holiday can belong to several regions (Chinese New Year: China and Taiwan)
 - [x] ⋮ + on a group adds its last task, chained after the old last one and taking over its dependency
-- [x] Link routing rules: arrows land at or near the gated task's start (drop, side entry kept back from the start, else under other bars, dashed there); names avoided, and a line behind a name breaks around its letters; no shared columns; fanned arrows almost touching, side entries too
+- [x] Link routing rules, by position only (stable across zoom): side entry when there's room for the bend, else onto the top near the start; lines pass behind bars (dashed) and break around names; a lane over rather than share a column (only links into the same task ever join); evenly spaced lanes, 10px / 8px compact; 1.5px lines in compact rows. Checked against 136 date variants of the user's plan at four zooms, both densities
+- [ ] Start-to-start / finish-to-finish / start-to-finish links still use the older loop-out routing; move them to the same position-only rules
 - [x] Red ✕ on every arrowhead, including side entries (remove targets above the bars)
 - [x] Hover a bar or its name (or select a task): its links light up over the bars in the gating bar's full colour, others fade
 - [x] Day-off shading per row in its region's calendar at every zoom (Month: holidays only); with several regions no day column narrows
@@ -76,9 +77,12 @@ A running list of planned features, checked off as they ship. The guiding goal: 
   - Key-dates strip with every milestone (pinned ones marked "deadline"); milestones also in their rows; quarters and months; today line
   - Facts only: dates, the filled part for % done, ✓ at 100%, % where it fits; names only where they fit (hover shows them). No judgement of delays or slips: that's the PM's call
   - Export: Copy image / PNG / PDF as a 16:9 slide with title, "As of" date, legend and logo; follows light or dark
-- [ ] v2: ⭐ "on Overview" include/exclude per item (about half a day)
+- [ ] v2: **Interactive Overview**, curated with ⭐
+  - Step 1 (about 2–3 days): the Overview as a band across the top, with the tasklist and timeline live underneath (band height draggable; Overview-only stays for presenting). A ⭐ column in the tasklist puts items on it, shown straight away. With nothing starred it's the automatic v1 Overview; the first star makes it curated (only starred items, in their groups' rows), with one click back to automatic. Clicking a bar in the Overview selects its task below. Export uses what's shown
+  - Step 2 (about 1–2 days more): several saved Overviews per project ("Exec", "Customer", "Factory"), picked in the band; ⭐ then means "in this view", so the column follows the selected view; the slide carries the view's name ("Exec · Overview"); baseline and notes (below) become per-view settings
+- [ ] v2: baseline in the Overview, at the PM's choice (off by default, so it never judges on its own): e.g. each bar's baseline dates as a faint shadow, or key dates showing their original date; release 1 hides Baseline there
 - [ ] v2: a short note the PM writes on an Overview item ("Supplier delay, recovering in April")
-- [ ] v2: rows by region or by owner; several projects on one view (a portfolio "Roadmap"); several saved Overviews per project; Now / Next / Later layout
+- [ ] v2: rows by region or by owner; several projects on one view (a portfolio "Roadmap"); Now / Next / Later layout
 - [x] Copy image (Export menu): the PNG on the clipboard, to paste into slides, email or chat
 - [x] Export PNG / PDF, presentation-proportioned, in the current theme (light or dark); follows the tasklist columns, owner names and gridlines settings; logo and wordmark top right
 - [ ] Export SVG (vector); a vector PDF with selectable text

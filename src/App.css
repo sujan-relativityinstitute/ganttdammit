@@ -171,6 +171,8 @@ html, body, #root { height: 100%; margin: 0; }
 .sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
 .spacer { flex: 1; }
 
+/* One type size and one height for every text control in the bar (24px; icon buttons 28px).
+   The project name alone is semi-bold: it names the document, it isn't a command. */
 .toolbar button, .toolbar select, .toolbar input {
   font: inherit;
   font-size: 12px;
@@ -187,7 +189,8 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .toolbar .icon-btn:hover:not(:disabled) { background: var(--bg); border-color: var(--border); color: var(--fg); }
 .toolbar .icon-btn svg { width: 18px; height: 18px; }
-.toolbar .prefs .icon-btn svg { width: 22px; height: 22px; } /* the gear reads small at 18 */
+.toolbar .prefs .icon-btn { padding: 2px; } /* same 28px box as the other icon buttons... */
+.toolbar .prefs .icon-btn svg { width: 22px; height: 22px; } /* ...with a larger glyph: a gear's thin teeth read small at 18 */
 .toolbar button:disabled { opacity: 0.5; cursor: default; }
 /* project picker: name field + ▾ list in one control */
 .project-picker {
@@ -226,7 +229,6 @@ html, body, #root { height: 100%; margin: 0; }
 .zoom-control { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .zoom { display: inline-flex; }
 .zoom button { flex: 1; }
-.toolbar .zoom button { font-size: 11px; padding: 3px 8px; }
 .toolbar .zoom-slider {
   /* Drawn by hand: the browser's own slider shows a dark track next to a light colour. */
   -webkit-appearance: none; appearance: none; width: 100%; height: 14px; margin: 0; padding: 0;

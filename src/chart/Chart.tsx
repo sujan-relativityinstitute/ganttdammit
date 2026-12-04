@@ -10,6 +10,9 @@ import {
   addDays,
   childrenOf,
   ancestorsOf,
+  findTasks,
+  plannedSpanOf,
+  outlineRows,
   daysBetween,
   descendantsOf,
   edit,
@@ -37,6 +40,8 @@ import {
 } from "../model/project";
 import { buildOverview } from "../model/overview";
 import { OverviewView } from "./Overview";
+import { LinkEditor } from "./LinkEditor";
+import { FindBar } from "./FindBar";
 import { drawOverview } from "./exportOverview";
 import { baselineOf, baselineTakenAt, endVariance, hasBaseline, varianceText } from "../model/baseline";
 import { criticalPath } from "../model/critical";
@@ -70,6 +75,8 @@ import {
   setProgress,
   setMilestone,
   moveDates,
+  shiftMany,
+  updateLink,
   moveTo,
   outdent,
   resize,
@@ -105,6 +112,8 @@ export interface ChartApi {
   note(text: string): void;
   /** Fit to screen: the zoom that fits the whole plan across the timeline (null if it can't), then scrolls to its start. */
   fit(): { level: ZoomLevel; value: number } | null;
+  /** Search (⌘F): open the find bar, or back to its field if it's open. */
+  find(): void;
 }
 
 interface Props {
@@ -157,8 +166,8 @@ const DENSITY = {
   //            row  bar  diamond  pin ring  pin  bracket top / height  holiday name top / height / font
   //            link line, the dashed stretch behind bars, arrowhead half-width / length,
   //            lane: the even spacing between neighbouring links (room for an arrowhead beside a line)
-  comfortable: { row: 30, bar: 22, ms: 15, ring: 14, pin: 10, bTop: 8, bH: 15, holTop: 2, holH: 10, holFont: 9, link: 2, linkBehind: 1.5, headA: 3, headB: 5, lane: 10 },
-  compact: { row: 24, bar: 16, ms: 12, ring: 11, pin: 8, bTop: 5, bH: 11, holTop: 1, holH: 9, holFont: 8, link: 1.5, linkBehind: 1, headA: 2.5, headB: 4, lane: 8 },
+  comfortable: { row: 30, bar: 22, ms: 15, ring: 14, pin: 10, bTop: 8, bH: 15, holTop: 2, holH: 10, holFont: 9, link: 2, linkBehind: 1.5, headA: 3, headB: 5, lane: 8 },
+  compact: { row: 24, bar: 16, ms: 12, ring: 11, pin: 8, bTop: 5, bH: 11, holTop: 1, holH: 9, holFont: 8, link: 1.5, linkBehind: 1, headA: 2.5, headB: 4, lane: 7 },
 };
 export let ROW_H = 30;
 export let BAR_H = 22;
@@ -218,16 +227,37 @@ function loadWidths(): ColWidths {
   }
   return base;
 }
+/**
+ * A link's lag, "+2d" / "−1d", small beside where it leaves its task: after the bar's end, or
+ * before its start for a link from the start. Exports draw it the same way.
+ */
+function LagTag({ d, fromStart, lag }: { d: string; fromStart: boolean; lag: number }) {
+  const m = d.match(/^M\s*(-?[\d.]+)[ ,](-?[\d.]+)/);
+  if (!m) return null;
+  const x = Number(m[1]), y = Number(m[2]);
+  return (
+    <text className="gd-link-lag" x={fromStart ? x - 3 : x + 3} y={y - 5} textAnchor={fromStart ? "end" : "start"}>
+      {lagText(lag)}
+    </text>
+  );
+}
+export const lagText = (lag: number) => (lag > 0 ? `+${lag}d` : `−${-lag}d`);
 const DROP_INSET = 8; // where the first ┐ link lands on the successor: just clear of its rounded corner
 
 /**
  * Apply a bar drag of `b.delta` calendar days. Moves snap the start to a
  * working day; edge drags set the start / last day and recount the working days.
  */
-function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"; delta: number; slot?: number | null }): OpResult {
+function applyDrag(d: Draft, b: { id: Id; mode: "move" | "resize-l" | "resize-r"; delta: number; slot?: number | null; group?: Id[] }): OpResult {
   return inTaskRegion(d.project, b.id, () => applyDragHere(d, b)); // its region's working days
 }
 function applyDragHere(d: Draft, b: Parameters<typeof applyDrag>[1]): OpResult {
+  // One of several selected tasks: they all move by the working days the grabbed one moves.
+  if (b.mode === "move" && b.group) {
+    if (!b.delta) return {};
+    const from = spanOf(d.project, b.id).start;
+    return shiftMany(d, b.group, workdaysBetween(from, nextWorkday(addDays(from, b.delta))));
+  }
   // Reordered too? Only ever among its own siblings, so its group and links stay as they are.
   if (b.mode === "move" && b.slot != null) moveTo(d, b.id, d.task(b.id).parentId, b.slot);
   if (!b.delta) return {};
@@ -320,11 +350,14 @@ let clipboard: Clip | null = null;
 let clipboardText = "";
 
 /** Optional tasklist columns, after the name. None are shown by default. */
-export type ColumnId = "start" | "duration" | "end" | "progress" | "owner" | "variance";
+export type ColumnId = "start" | "duration" | "end" | "pstart" | "pend" | "progress" | "owner" | "variance";
 const COLUMNS: { id: ColumnId; label: string; width: number }[] = [
   { id: "start", label: "Start", width: 82 },
   { id: "duration", label: "Duration", width: 64 },
   { id: "end", label: "End", width: 82 },
+  // where it was placed, before its links pushed it (read-only; amber when they have)
+  { id: "pstart", label: "Planned Start", width: 96 },
+  { id: "pend", label: "Planned End", width: 96 },
   { id: "progress", label: "Progress", width: 72 },
   { id: "owner", label: "Owner", width: 96 },
   { id: "variance", label: "Variance", width: 72 },
@@ -336,6 +369,19 @@ function loadColumns(): ColumnId[] {
     return Array.isArray(v) ? COLUMNS.map((c) => c.id).filter((id) => v.includes(id)) : [];
   } catch {
     return [];
+  }
+}
+// The optional columns' order, set by dragging their headings (the name column always comes first).
+// Every column has a place, shown or not, so one hidden and shown again comes back where it was.
+const ORDER_KEY = "gd.columnOrder";
+function loadOrder(): ColumnId[] {
+  const ids = COLUMNS.map((c) => c.id);
+  try {
+    const v = JSON.parse(localStorage.getItem(ORDER_KEY) ?? "[]");
+    const kept = Array.isArray(v) ? ids.filter((id) => v.includes(id)).sort((a, b) => v.indexOf(a) - v.indexOf(b)) : [];
+    return [...kept, ...ids.filter((id) => !kept.includes(id))];
+  } catch {
+    return ids;
   }
 }
 // Dates show in the format chosen in Preferences (11/29/2026 by default).
@@ -360,7 +406,7 @@ type Editing = {
  * timeline's content, so the drag stays true while the view scrolls under it. `slot` is the
  * place among its siblings a move would drop it at (null: where it is).
  */
-type BarDrag = { id: Id; mode: "move" | "resize-l" | "resize-r"; x0: number; cx0: number; cy0: number; delta: number; slot: number | null; active: boolean };
+type BarDrag = { id: Id; mode: "move" | "resize-l" | "resize-r"; x0: number; cx0: number; cy0: number; delta: number; slot: number | null; active: boolean; group?: Id[] };
 type LinkDrag = { source: Id; side: "start" | "end"; x0: number; y0: number; x: number; y: number; target?: Id };
 type RowDrag = { id: Id; y0: number; gap: number; active: boolean };
 
@@ -415,6 +461,49 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
 
   const [selected, setSelected] = useState<Id | null>(null);
   const [endHover, setEndHover] = useState<string | null>(null);
+  // The dependency being edited (clicked on its line), and where: its popover sits by that point.
+  const [linkEdit, setLinkEdit] = useState<{ id: Id; x: number; y: number } | null>(null);
+  const closeLinkEdit = useCallback(() => setLinkEdit(null), []);
+  /** Go to search match `i` of `list`: open any collapsed group around it, select it, show it. */
+  const goToMatch = (list: Id[], i: number) => {
+    const p = proj.current();
+    const id = list[i];
+    setFind((f) => ({ ...f, at: id ? i : -1 }));
+    if (!p || !id) return;
+    if (!keepRef.current) {
+      const shut = ancestorsOf(p, id).filter((a) => !p.tasks[a].isOpen);
+      if (shut.length) act((d) => shut.forEach((a) => setOpen(d, a, true)), { history: false });
+    }
+    selectOnly(id);
+    // After the rows render: down to its row, and across to its bar if it's out of view.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        document.querySelector(`[data-row-id="${id}"]`)?.scrollIntoView({ block: "nearest" });
+        const el = scrollRef.current, bar = document.querySelector(`[data-bar-id="${id}"]`);
+        if (!el || !bar) return;
+        const r = bar.getBoundingClientRect(), c = el.getBoundingClientRect();
+        const left = c.left + listWRef.current;
+        if (r.left < left + 24 || r.left > c.right - 80) el.scrollLeft += r.left - left - 80;
+      }),
+    );
+  };
+  const onFindQuery = (q: string) => {
+    const p = proj.current();
+    const list = p ? findTasks(p, q) : [];
+    setFind((f) => ({ ...f, q }));
+    // Stay on the selected task while it still matches; else the first match.
+    const i = selected ? list.indexOf(selected) : -1;
+    if (i >= 0) setFind((f) => ({ ...f, at: i }));
+    else goToMatch(list, 0);
+  };
+  const onFindStep = (dir: 1 | -1) => {
+    if (!matches.length) return;
+    goToMatch(matches, (Math.max(0, find.at) + (find.at < 0 && dir > 0 ? 0 : dir) + matches.length) % matches.length);
+  };
+  const closeFind = () => {
+    setFind((f) => ({ ...f, open: false, only: false, at: -1 }));
+    (document.activeElement as HTMLElement | null)?.blur();
+  };
   // A cut-off holiday name under the pointer: its full name in a bubble that flashes, then fades.
   const [holTip, setHolTip] = useState<{ n: number; name: string; x: number; y: number; below: boolean } | null>(null);
   const holTipOn = useRef<Element | null>(null); // the holiday name the pointer is over (so it flashes once per visit) // the link whose arrowhead shows the remove ✕
@@ -478,7 +567,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   };
   const [progDrag, setProgDrag] = useState<{ id: Id; value: number } | null>(null);
   const [columnMenu, setColumnMenu] = useState(false);
-  const shownColumns = COLUMNS.filter((c) => columns.includes(c.id));
+  const [order, setOrder] = useState<ColumnId[]>(loadOrder);
+  const shownColumns = order.map((id) => COLUMNS.find((c) => c.id === id)!).filter((c) => columns.includes(c.id));
+  // A column heading being dragged: the column follows the pointer by `dx` from its slot.
+  const [colDrag, setColDrag] = useState<{ id: ColumnId; dx: number } | null>(null);
   const [widths, setWidths] = useState<ColWidths>(loadWidths);
   // Date columns fit the chosen date format: refit whenever the format changes.
   useEffect(() => {
@@ -489,7 +581,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       const samples = [new Date(2026, 11, 28), new Date(2026, 8, 30), new Date(2026, 4, 31)];
       const w = Math.ceil(Math.max(...samples.map((d) => ctx.measureText(DATE_FORMATS[dateFormat].full(d)).width))) + 18;
       setWidths((ws) => {
-        const next = { ...ws, start: Math.max(MIN_COL_W, w), end: Math.max(MIN_COL_W, w) };
+        const pw = Math.max(w, Math.ceil(ctx.measureText("Planned Start").width) + 18);
+        const next = { ...ws, start: Math.max(MIN_COL_W, w), end: Math.max(MIN_COL_W, w), pstart: pw, pend: pw };
         localStorage.setItem(WIDTHS_KEY, JSON.stringify(next));
         return next;
       });
@@ -540,6 +633,60 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       }
       return next;
     });
+  // Drag a column heading sideways to move the column. The column (heading and cells) follows the
+  // pointer; the others step aside as its middle passes theirs. A press without a drag does nothing.
+  const onColDrag = (ev: React.PointerEvent, id: ColumnId) => {
+    if (ev.button !== 0 || (ev.target as HTMLElement).closest(".gd-colresize")) return;
+    ev.preventDefault();
+    const x0 = ev.clientX;
+    let cur = order;
+    let started = false;
+    const visible = (ord: ColumnId[]) => ord.filter((c) => columns.includes(c));
+    const slotLeft = (ord: ColumnId[]) => {
+      let x = 0;
+      for (const c of visible(ord)) {
+        if (c === id) break;
+        x += widths[c];
+      }
+      return x;
+    };
+    const left0 = slotLeft(cur);
+    const move = (e: PointerEvent) => {
+      const d = e.clientX - x0;
+      if (!started && Math.abs(d) < 4) return;
+      if (!started) document.body.classList.add("gd-col-dragging");
+      started = true;
+      const others = visible(cur).filter((c) => c !== id);
+      const centre = left0 + d + widths[id] / 2;
+      let x = 0, idx = others.length;
+      for (let i = 0; i < others.length; i++) {
+        if (centre < x + widths[others[i]] / 2) { idx = i; break; }
+        x += widths[others[i]];
+      }
+      const rest = cur.filter((c) => c !== id);
+      const at = idx < others.length ? rest.indexOf(others[idx]) : others.length ? rest.indexOf(others[others.length - 1]) + 1 : rest.length;
+      const next = [...rest.slice(0, at), id, ...rest.slice(at)];
+      if (next.join() !== cur.join()) {
+        cur = next;
+        setOrder(next);
+      }
+      setColDrag({ id, dx: left0 + d - slotLeft(cur) });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      document.body.classList.remove("gd-col-dragging");
+      setColDrag(null);
+      if (!started) return;
+      try {
+        localStorage.setItem(ORDER_KEY, JSON.stringify(cur));
+      } catch {
+        /* a per-viewer preference: fine to lose */
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+  };
+  const dragStyle = (id: ColumnId) => (colDrag?.id === id ? { transform: `translateX(${colDrag.dx}px)` } : undefined);
   // Close the column picker on a click anywhere else.
   useEffect(() => {
     if (!columnMenu) return;
@@ -579,8 +726,30 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     () => (project && barDrag?.active && (barDrag.delta || barDrag.slot != null) ? dragPreview(project, barDrag) : project),
     [project, barDrag],
   );
+  // Search (⌘F): the matches, in outline order, and the one we're on. "Only matches" shows just
+  // them and their groups (whatever's collapsed), and everything that lists rows follows it:
+  // arrow keys, exports. Reordering by dragging is off meanwhile (the rows aren't all there).
+  const [find, setFind] = useState({ open: false, q: "", only: false, at: -1, focusKey: 0 });
+  const matches = useMemo(() => (find.open && project ? findTasks(project, find.q) : []), [find.open, find.q, project]);
+  const matchSet = useMemo(() => new Set(matches), [matches]);
+  const keep = useMemo(() => {
+    if (!find.only || !matches.length || !project) return null;
+    const k = new Set<Id>();
+    for (const id of matches) {
+      k.add(id);
+      for (const a of ancestorsOf(project, id)) k.add(a);
+    }
+    return k;
+  }, [find.only, matches, project]);
+  const keepRef = useRef(keep);
+  keepRef.current = keep;
+  /** The rows as shown: all of them (as collapsed), or just the search's matches and their groups. */
+  const shownRowsOf = useCallback((p: Project) => {
+    const k = keepRef.current;
+    return k ? outlineRows(p).filter((r) => k.has(r.task.id)) : visibleRows(p);
+  }, []);
   // Rows in the previewed order, so a bar dragged up or down takes its tasklist row along live.
-  const rows = useMemo(() => (preview ? visibleRows(preview) : []), [preview]);
+  const rows = useMemo(() => (preview ? shownRowsOf(preview) : []), [preview, keep, shownRowsOf]);
   const colors = useMemo(() => (project ? taskColors(project) : new Map<Id, string>()), [project]);
   /** The row dot's progress ring: the task's percent done (live while its handle is dragged), or its group's rollup. */
   const dotPct = (id: Id, summary: boolean) =>
@@ -731,13 +900,14 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
 
   // ---- toolbar API + dev handle ---------------------------------------------------
   const target = () => editing?.id ?? selected;
-  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false, note: () => {}, fit: () => null });
+  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false, note: () => {}, fit: () => null, find: () => {} });
   apiRef.current.setBaseline = () => {
     const had = (() => { const p = proj.current(); return !!p && hasBaseline(p); })();
     act((d) => setBaseline(d));
     toast(`${had ? "Baseline replaced with" : "Baseline saved from"} today's plan · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
   };
   apiRef.current.note = (text) => toast(text);
+  apiRef.current.find = () => setFind((f) => ({ ...f, open: true, focusKey: f.focusKey + 1 }));
   // Fit to screen: the zoom that shows the whole plan across the timeline (App applies it).
   apiRef.current.fit = () => {
     const p = proj.current(), el = scrollRef.current;
@@ -774,7 +944,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     const canvas = await drawChart({
       name,
       project: p,
-      rows: visibleRows(p),
+      rows: shownRowsOf(p),
       links: Object.values(p.links),
       colors: taskColors(p),
       defaultRegion: calendar.regions[0].id,
@@ -1037,6 +1207,12 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       const mod = isMac ? ev.metaKey : ev.ctrlKey;
       const other = isMac ? ev.ctrlKey : ev.metaKey;
       if (editing || other || modeRef.current === "overview") return; // the Overview isn't edited
+      if (document.querySelector(".gd-linkedit")) return; // a dependency's editor has the keys
+      if ((isMac ? ev.metaKey : ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "f") {
+        ev.preventDefault(); // ⌘F: our search, not the browser's (again: back to its field)
+        setFind((f) => ({ ...f, open: true, focusKey: f.focusKey + 1 }));
+        return;
+      }
       const t = ev.target as HTMLElement | null;
       const typing = !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
       const k = ev.key.toLowerCase();
@@ -1063,6 +1239,19 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
         if (!sel) return addAtEndRef.current();
         const ins = act((d) => insertAfter(d, sel));
         if (ins) startEdit(ins.id, "name", { fresh: true, insert: true, restore: ins.replaced });
+        return;
+      }
+      // Alt+← / → (Option on a Mac): shift the selected tasks a working day earlier or later;
+      // with Shift, a week. All of them together, as one undo step.
+      if ((ev.key === "ArrowLeft" || ev.key === "ArrowRight") && ev.altKey && !mod && !typing) {
+        const p = proj.current();
+        const ids = [...new Set([...extra, ...(selected ? [selected] : [])])].filter((id) => p?.tasks[id]);
+        if (!p || !ids.length) return;
+        ev.preventDefault();
+        const dir = ev.key === "ArrowLeft" ? -1 : 1;
+        const lead = selected && p.tasks[selected] ? selected : ids[0];
+        const n = ev.shiftKey ? inTaskRegion(p, lead, () => { const s = spanOf(p, lead).start; return workdaysBetween(s, addDays(s, 7)); }) : 1;
+        run((d) => shiftMany(d, ids, dir * Math.max(1, n)));
         return;
       }
       if (!["Tab", "ArrowUp", "ArrowDown", "Enter", "Escape", "Delete", "Backspace"].includes(ev.key)) return;
@@ -1121,7 +1310,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       } else if (mod) {
         const p = proj.current();
         if (!p || !selected) return;
-        const rows = visibleRows(p);
+        const rows = shownRowsOf(p);
         const i = rows.findIndex((r) => r.task.id === selected);
         if (i < 0) return;
         ev.preventDefault();
@@ -1132,7 +1321,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       } else {
         const p = proj.current();
         if (!p) return;
-        const ids = visibleRows(p).map((r) => r.task.id);
+        const ids = shownRowsOf(p).map((r) => r.task.id);
         if (!ids.length) return;
         ev.preventDefault();
         const i = selected ? ids.indexOf(selected) : -1;
@@ -1320,6 +1509,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       return;
     }
     selectOnly(id);
+    if (keepRef.current) return; // showing only search matches: no reordering
     setRowDragBoth({ id, y0: ev.clientY, gap: -1, active: false });
   };
   const rowDragging = !!rowDrag;
@@ -1379,9 +1569,11 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   const onBarPointerDown = (ev: React.PointerEvent, id: Id, mode: BarDrag["mode"]) => {
     if (ev.button !== 0) return;
     ev.stopPropagation();
-    selectOnly(id);
+    // Grabbing one of several selected bars moves them all, so the selection stays.
+    const group = mode === "move" && extra.size && isSel(id) ? [...new Set([...extra, ...(selected ? [selected] : [])])] : undefined;
+    if (!group) selectOnly(id);
     const tl = timelineRef.current!.getBoundingClientRect();
-    setBarDragBoth({ id, mode, x0: ev.clientX, cx0: ev.clientX - tl.left, cy0: ev.clientY - tl.top, delta: 0, slot: null, active: false });
+    setBarDragBoth({ id, mode, x0: ev.clientX, cx0: ev.clientX - tl.left, cy0: ev.clientY - tl.top, delta: 0, slot: null, active: false, group });
     if (mode === "move") {
       // Latched on: the open hand closes until release, wherever the pointer goes.
       document.body.classList.add("gd-bar-held");
@@ -1436,7 +1628,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       const delta = Math.round(ax.at(x) - ax.at(cur.cx0));
       // Moving a bar can also reorder it within its group (not resizing an edge).
       const p = proj.current();
-      const slot = cur.mode === "move" && p?.tasks[cur.id] ? slotAt(p, cur.id, y, y - cur.cy0) : null;
+      const slot = cur.mode === "move" && !cur.group && !keepRef.current && p?.tasks[cur.id] ? slotAt(p, cur.id, y, y - cur.cy0) : null;
       if (active !== cur.active || delta !== cur.delta || slot !== cur.slot) {
         const next = { ...cur, active, delta, slot };
         setBarDragBoth(next);
@@ -1604,7 +1796,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   }, [hasProject]);
 
   /** The inline field for whatever is being edited (name, owner or a column cell). */
-  const PLACEHOLDER: Record<EditMode, string> = { name: "Task name...", owner: "Owner...", start: "Start", duration: "Days", end: "End", progress: "%", variance: "" };
+  const PLACEHOLDER: Record<EditMode, string> = { name: "Task name...", owner: "Owner...", start: "Start", duration: "Days", end: "End", progress: "%", variance: "", pstart: "", pend: "" };
   const HINT: Record<EditMode, string> = {
     name: "Add dates with [start, end] or [start, days], e.g. [11/20, 5]",
     owner: "Who owns this task? Enter saves; leave empty to clear.",
@@ -1613,6 +1805,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     end: `Last day, e.g. ${formatDate(new Date(2026, 11, 5))} or Dec 5`,
     progress: "Percent done, 0–100",
     variance: "",
+    pstart: "",
+    pend: "",
   };
   const pickDate = (date: Date) => {
     const e = editing;
@@ -1716,6 +1910,19 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   return (
     <div className={`gd-root${barDrag ? " dragging-bar" : ""}${linkDrag ? " linking" : ""}${overviewView ? " ov-on" : ""}`} style={{ ...(densityVars() as React.CSSProperties), ["--header-h" as any]: `${headerH}px` }}>
     {overviewView}
+    {find.open && !overviewView && (
+      <FindBar
+        query={find.q}
+        count={matches.length}
+        at={find.at}
+        only={find.only}
+        focusKey={find.focusKey}
+        onQuery={onFindQuery}
+        onStep={onFindStep}
+        onOnly={(only) => setFind((f) => ({ ...f, only }))}
+        onClose={closeFind}
+      />
+    )}
     <div className="gd-chart" ref={scrollRef}>
       <div
         className="gd-canvas"
@@ -1743,7 +1950,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
               </button>
               {columnMenu && (
                 <div className="gd-colmenu" role="menu" aria-label="Columns">
-                  {COLUMNS.map((c) => (
+                  {order.map((id) => COLUMNS.find((c) => c.id === id)!).map((c) => (
                     <label key={c.id} role="menuitemcheckbox" aria-checked={columns.includes(c.id)}>
                       <input type="checkbox" checked={columns.includes(c.id)} onChange={() => toggleColumn(c.id)} />
                       {c.label}
@@ -1754,7 +1961,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
             </span>
           </div>
           {shownColumns.map((c) => (
-            <div key={c.id} className={`gd-colhead ${c.id}`} style={{ width: widths[c.id] }}>
+            <div key={c.id} className={`gd-colhead ${c.id}${colDrag?.id === c.id ? " moving" : ""}`} style={{ width: widths[c.id], ...dragStyle(c.id) }} onPointerDown={(ev) => onColDrag(ev, c.id)}>
               {c.label}
               <span className="gd-colresize" title="Drag to resize" onPointerDown={(ev) => onColResize(ev, c.id)} />
             </div>
@@ -1808,7 +2015,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
               <div
                 key={t.id}
                 data-row-id={t.id}
-                className={`gd-row${isSel(t.id) ? " selected" : ""}${isSummary ? " summary" : ""}`}
+                className={`gd-row${isSel(t.id) ? " selected" : ""}${isSummary ? " summary" : ""}${matchSet.has(t.id) ? " found" : ""}`}
                 style={{ height: ROW_H, ...cssColor(t.id) }}
               >
                 <div
@@ -1940,10 +2147,15 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                 </div>
                 {shownColumns.map((c) => {
                   const span = spanOf(project, t.id);
-                  const derived = c.id === "variance" || (isSummary && (c.id === "duration" || c.id === "end" || c.id === "progress")); // follows the subtasks (variance: worked out)
+                  const planned = c.id === "pstart" || c.id === "pend";
+                  const derived = planned || c.id === "variance" || (isSummary && (c.id === "duration" || c.id === "end" || c.id === "progress")); // follows the subtasks (variance, planned: worked out)
+                  const ps = planned ? plannedSpanOf(project, t.id) : null;
+                  const pushed = ps ? inTaskRegion(project, t.id, () => workdaysBetween(ps.start, span.start)) : 0;
                   const text =
                     c.id === "start" ? shortDate(span.start)
                     : c.id === "end" ? shortDate(addDays(span.end, -1))
+                    : c.id === "pstart" ? shortDate(ps!.start)
+                    : c.id === "pend" ? shortDate(addDays(ps!.end, -1))
                     : c.id === "duration" ? (!isSummary && t.duration === 0 ? "◆" : `${inTaskRegion(project, t.id, () => workdaysBetween(span.start, span.end))}d`)
                     : c.id === "progress" ? `${Math.round(rollupProgress(project, t.id, progDrag) * 100)}%`
                     : c.id === "variance" ? varianceText(endVariance(project, t.id))
@@ -1951,9 +2163,15 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                   return (
                     <div
                       key={c.id}
-                      className={`gd-cell ${c.id}${derived ? " derived" : ""}`}
-                      style={{ width: widths[c.id] }}
-                      title={derived ? "Follows its subtasks" : `Double-click to edit ${c.label.toLowerCase()}`}
+                      className={`gd-cell ${c.id}${derived ? " derived" : ""}${pushed > 0 ? " drift" : ""}${colDrag?.id === c.id ? " moving" : ""}`}
+                      style={{ width: widths[c.id], ...dragStyle(c.id) }}
+                      title={
+                        planned
+                          ? pushed > 0
+                            ? `Placed on ${shortDate(ps!.start)}; its links moved it ${pushed} working day${pushed === 1 ? "" : "s"} later, to ${shortDate(span.start)}`
+                            : isSummary ? "Where its tasks were placed" : "Where you placed it (its links haven't moved it)"
+                          : derived ? "Follows its subtasks" : `Double-click to edit ${c.label.toLowerCase()}`
+                      }
                       onDoubleClick={() => !derived && startEdit(t.id, c.id)}
                     >
                       {isEditing && editing.mode === c.id ? (
@@ -2029,7 +2247,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
             </div>
           )}
           {rows.map((r, i) => (
-            <div key={r.task.id} className={`gd-row-bg${isSel(r.task.id) ? " selected" : ""}`} style={{ top: i * ROW_H, height: ROW_H }} />
+            <div key={r.task.id} className={`gd-row-bg${isSel(r.task.id) ? " selected" : ""}${matchSet.has(r.task.id) ? " found" : ""}`} style={{ top: i * ROW_H, height: ROW_H }} />
           ))}
           <div className="gd-today" style={{ left: xOf(today), width: xOf(addDays(today, 1)) - xOf(today), height: bodyH }} title="Today" />
           {draw && (() => {
@@ -2185,14 +2403,17 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
               return (
                 <g
                   key={l.id}
-                  className={`gd-link${hot.has(l.id) ? " hot" : ""}${endHover === l.id ? " ending" : ""}${crit?.criticalLinks.has(l.id) ? " critical" : ""}`}
+                  className={`gd-link${hot.has(l.id) ? " hot" : ""}${endHover === l.id ? " ending" : ""}${crit?.criticalLinks.has(l.id) ? " critical" : ""}${linkEdit?.id === l.id ? " editing" : ""}`}
                   data-link-id={l.id}
+                  onPointerDown={(ev) => ev.stopPropagation() /* not the start of dragging the view */}
+                  onClick={(ev) => setLinkEdit({ id: l.id, x: ev.clientX, y: ev.clientY })}
                   // lit up: the full (done) colour of the gating task's bar
                   style={hot.has(l.id) ? ({ ["--hc" as string]: colorVar(colors.get(l.source) ?? "blue") } as React.CSSProperties) : undefined}
                 >
-                  <path d={d} className="gd-link-hit" />
+                  <path d={d} className="gd-link-hit"><title>{`${project.tasks[l.source]?.text} → ${project.tasks[l.target]?.text}: click to edit`}</title></path>
                   <path d={d} className="gd-link-line" />
                   <polyline points={head} className="gd-link-head" />
+                  {!!l.lag && <LagTag d={d} fromStart={l.type === SS || l.type === SF} lag={l.lag} />}
                 </g>
               );
             })}
@@ -2284,6 +2505,27 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
         </div>
       </div>
 
+      {linkEdit && project.links[linkEdit.id] && (() => {
+        const l = project.links[linkEdit.id];
+        return (
+          <LinkEditor
+            x={linkEdit.x}
+            y={linkEdit.y}
+            source={project.tasks[l.source]?.text || "Untitled"}
+            target={project.tasks[l.target]?.text || "Untitled"}
+            type={l.type}
+            lag={l.lag ?? 0}
+            onType={(type) => run((d) => updateLink(d, l.id, { type }))}
+            onLag={(lag) => run((d) => updateLink(d, l.id, { lag }))}
+            onRemove={() => {
+              setLinkEdit(null);
+              act((d) => deleteLink(d, l.id));
+              toast(`Dependency removed · ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"} to undo`);
+            }}
+            onClose={closeLinkEdit}
+          />
+        );
+      })()}
       {rows.length === 0 && (
         <div className="gd-empty">
           Click <b>+</b> next to “Tasks” to add your first task, or paste a list (⌘V) from your notes or a spreadsheet.
@@ -2380,22 +2622,28 @@ export type Box = { left: number; right: number; top: number; bottom: number; mi
  * them, channels): set with the density. A little wider than an arrowhead, so a line passing an
  * arrowhead still shows a gap.
  */
-let LANE_GAP = 10;
+let LANE_GAP = 8; // an arrowhead is ~7.7px wide (2 × HEAD_A + the stroke): side by side, neighbours almost touch
+
+/** Finish-to-start arrivals that land on a bar's top; any more come in from its side. */
+const MAX_TOP = 3;
 
 /**
- * Where each vertical-dropping link (finish-to-start, or anything into a
- * milestone) comes down onto its target. Several onto one bar get their own
- * lanes so each line stays visible, ordered so none cross: the source nearest
- * the target takes the leftmost lane, and each source further up (or down)
- * the next lane to the right, so its vertical passes to the right of where
- * the nearer lines end. Into a milestone, the lanes fan around its point.
+ * Where each vertical-dropping link (finish-to-start, or anything into a milestone) comes down
+ * onto its target. Top first: up to MAX_TOP land on a bar's top, side by side, a lane apart, ordered
+ * so none cross: the source nearest the target takes the leftmost lane, and each source further up
+ * (or down) the next lane to the right, so its vertical passes to the right of where the nearer
+ * lines end. A 4th or later arrival comes in from the bar's side instead (`side`), if it has room for
+ * the bend before the bar's start; those are taken from the nearest rows, whose bend stays in the
+ * rows just above the bar, clear of the top arrivals' lines. Counting arrivals rather than measuring
+ * pixels keeps the choice the same at every zoom (only an overflow link can change, once, from top to
+ * side as room for its bend appears). Into a milestone, all of them fan around its point.
  */
 function dropLanes(
   links: { id: string; source: Id; target: Id; type: LinkType }[],
   box: (id: Id) => Box | null,
   milestone: (id: Id) => boolean,
-): Map<string, number> {
-  const groups = new Map<string, { id: string; dist: number }[]>();
+): { lanes: Map<string, number>; side: Set<string> } {
+  const groups = new Map<string, { id: string; dist: number; room: number }[]>();
   for (const l of links) {
     const ms = milestone(l.target);
     if (l.type !== FS && !ms) continue;
@@ -2404,27 +2652,39 @@ function dropLanes(
     const down = t.top >= s.top;
     const key = `${l.target}|${down ? "d" : "u"}`;
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push({ id: l.id, dist: Math.abs(t.mid - s.mid) });
+    const x1 = l.type === SS || l.type === SF ? s.left : s.right;
+    groups.get(key)!.push({ id: l.id, dist: Math.abs(t.mid - s.mid), room: t.left - x1 });
   }
-  const out = new Map<string, number>();
+  const lanes = new Map<string, number>(), side = new Set<string>();
   for (const [key, g] of groups) {
     const t = box(key.split("|")[0])!;
     g.sort((a, b) => a.dist - b.dist); // nearest first = leftmost
     if (milestone(key.split("|")[0])) {
       const gap = Math.min(7, (t.width * 0.7) / Math.max(1, g.length - 1));
-      g.forEach((x, k) => out.set(x.id, t.left + t.width / 2 + (k - (g.length - 1) / 2) * gap));
+      g.forEach((x, k) => lanes.set(x.id, t.left + t.width / 2 + (k - (g.length - 1) / 2) * gap));
       continue;
     }
-    // A lane apart, never squeezed: those that don't fit on the bar's top (a short bar, or a
-    // zoomed-out view) get no lane, and come in another way (its side) rather than run together.
+    // Overflow to the side: the nearest rows first, those with room for the bend.
+    let extra = Math.max(0, g.length - MAX_TOP);
+    for (const x of g) {
+      if (!extra) break;
+      if (x.room >= SIDE_RUN) {
+        side.add(x.id);
+        extra--;
+      }
+    }
+    // The rest on top, a lane apart, never squeezed. On a bar too short for them all (a zoomed-out
+    // view), the lanes that fit go to the furthest rows, and the nearest get none (NaN): they come in
+    // from the side if they can (see routeLinks), so no line crosses another on its way down.
     const first = t.left + Math.min(DROP_INSET, t.width / 2);
-    g.forEach((x, k) => {
-      const at = first + k * LANE_GAP;
-      if (k === 0 || at <= t.right - 4) out.set(x.id, at);
-      else out.set(x.id, NaN);
+    const top = g.filter((x) => !side.has(x.id));
+    const fit = Math.max(1, Math.min(top.length, Math.floor((t.right - 4 - first) / LANE_GAP) + 1));
+    top.forEach((x, k) => {
+      const lane = k - (top.length - fit); // the nearest (top.length - fit) go without
+      lanes.set(x.id, lane >= 0 ? first + lane * LANE_GAP : NaN);
     });
   }
-  return out;
+  return { lanes, side };
 }
 
 /**
@@ -2549,12 +2809,13 @@ let SIDE_RUN = 4 * LANE_GAP;
  * Obstacles: plain bars, milestone diamonds and task names (with BAR_MARGIN around them)
  *   in any row but the link's own two. A vertical run may not pass through one or along
  *   its end. Group brackets are open, so not obstacles (their names are).
- * Finish-to-start (and anything into a milestone): the path depends only on where the two
- *   tasks are, so zooming changes the lengths of the lines, not their shape:
- *   - room for a bend before the target's start (SIDE_RUN or more): side entry, down a column
- *     two lanes before the start, then into its left end; several fan apart vertically
- *   - otherwise: onto the target's top just inside its start (its lane when several land
- *     on it; rising onto its bottom when the target is above)
+ * Finish-to-start (and anything into a milestone): top first, decided by counting, not by
+ *   pixels, so zooming changes the lengths of the lines, not their shape:
+ *   - onto the target's top just inside its start, up to MAX_TOP of them side by side (rising onto
+ *     its bottom when the target is above)
+ *   - more than that: the nearest rows' links come in from the side instead, when they have room
+ *     for the bend (SIDE_RUN), down a column two lanes before the start, then into its left end;
+ *     several fan apart vertically
  *   Lines pass behind other bars (that stretch dashed, .gd-links-over) and across names (the
  *   name's halo breaks the line around its letters); they don't hunt for open space.
  * Start-to-start, finish-to-finish, start-to-finish: they loop out beside the bars; the
@@ -2573,7 +2834,7 @@ export function routeLinks(
   milestone: (id: Id) => boolean,
   obstacles: { id: Id; left: number; right: number; top: number; bottom: number; name?: boolean }[],
 ): { routes: Map<string, Route>; labelRoom: Map<Id, number> } {
-  const lanes = dropLanes(links, box, milestone);
+  const { lanes, side: sideIn } = dropLanes(links, box, milestone);
   const routes = new Map<string, Route>();
   const labelRoom = new Map<Id, number>();
   const runs: { x: number; lo: number; hi: number; source: Id }[] = [];
@@ -2626,20 +2887,27 @@ export function routeLinks(
         }
         return none;
       };
-      // Side entry, when there's room for the bend before the target's start: down a column just
-      // before it, then into its left end. Otherwise straight onto its top near its start. The
-      // choice depends only on where the two tasks are, never on what lies in between: lines
-      // pass behind other bars (dashed there) and across names (which break around them). If every
-      // column in that gap is taken, it drops onto the top instead, when a spot there is clear; failing
-      // both, it shares the side column, so lines only ever join on the way into the same bar.
-      const sideOK = !ms && entry - x1 >= SIDE_RUN;
-      const sideStart = entry - 2 * LANE_GAP;
+      // Onto the target's top near its start (its lane among those landing there); or, for an
+      // arrival past the first MAX_TOP (see dropLanes), in from its side: down a column just before
+      // its start, then into its left end. Never decided by what lies in between: lines pass
+      // behind other bars (dashed there) and across names (which break around them). If every
+      // column in the gap before it is taken, a side arrival drops onto the top instead, when a spot
+      // there is clear; failing both, it shares the side column, so lines only ever join on the way
+      // into the same bar.
       const lane = lanes.get(l.id);
+      // In from the side: an overflow arrival, or one the bar's top has no lane for (too short).
+      const sideOK = !ms && (sideIn.has(l.id) || (lane !== undefined && Number.isNaN(lane) && entry - x1 >= SIDE_RUN));
+      const sideStart = entry - 2 * LANE_GAP;
       const x0 = lane !== undefined && !Number.isNaN(lane) ? lane : ms ? centre : t.left + Math.min(DROP_INSET, t.width / 2);
       const lo = ms ? t.left + 1 : t.left + 2, hi = ms ? t.right - 1 : Math.max(lo, t.right - 4);
       const topOrder = [0, 1, 2, 3, 4, 5, 6, -1];
       let col = sideOK ? free(sideStart, y1, t.mid, x1 + 6, sideStart, [0, -1, -2, -3, -4, -5, -6], NaN) : NaN;
       if (sideOK && Number.isNaN(col) && Number.isNaN(free(x0, y1, tipY(x0), lo, hi, topOrder, NaN))) col = sides.get(l.target)?.[0]?.x ?? sideStart;
+      // And the other way: a top arrival with no clear spot on the top (a bar too short for another
+      // arrowhead, or every spot there taken by other lines) comes in from the side, when it has
+      // room for the bend and a clear column there; failing that, it squeezes onto the top.
+      if (!sideOK && !ms && entry - x1 >= SIDE_RUN && Number.isNaN(free(x0, y1, tipY(x0), lo, hi, topOrder, NaN)))
+        col = free(sideStart, y1, t.mid, x1 + 6, sideStart, [0, -1, -2, -3, -4, -5, -6], NaN);
       if (!Number.isNaN(col)) {
         take(col, y1, t.mid, { d: "", head: "", tip: { x: entry, y: t.mid, dir: "right" } }); // drawn below, fanned
         const into = sides.get(l.target) ?? [];
@@ -2674,6 +2942,16 @@ export function routeLinks(
   // So the lines don't cross: from above, the column nearest the target turns in highest; from
   // below, lowest; links from above take the upper lanes.
   for (const into of sides.values()) {
+    // Columns first: among the links coming from above, the one from the highest row takes the
+    // column nearest the target, so its line passes right of where the lower rows' lines turn
+    // (and the mirror for links from below). Only when each column still lies after its own source.
+    for (const fromAbove of [true, false]) {
+      const g = into.filter((e) => (e.y1 < e.mid) === fromAbove);
+      if (g.length < 2) continue;
+      const cols = g.map((e) => e.x).sort((a, b) => b - a); // nearest the target first
+      const order = [...g].sort((a, b) => (fromAbove ? a.y1 - b.y1 : b.y1 - a.y1)); // furthest row first
+      if (order.every((e, k) => cols[k] >= e.x1 + 6)) order.forEach((e, k) => (e.x = cols[k]));
+    }
     into.sort((a, b) => (a.y1 < a.mid) === (b.y1 < b.mid) ? (a.y1 < a.mid ? b.x - a.x : a.x - b.x) : a.y1 - b.y1);
     into.forEach((e, k) => {
       const y = e.mid + (k - (into.length - 1) / 2) * Math.min(LANE_GAP, (BAR_H - 4) / Math.max(1, into.length - 1)); // within the bar's height

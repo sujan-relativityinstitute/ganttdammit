@@ -17,8 +17,9 @@ import {
   type Project,
   type Task,
   inTaskRegion,
+  incomingLinks,
 } from "./project";
-import { dropGroupLinks, enforce, linkProblem, relax, settleFreed, type EnforceResult } from "./schedule";
+import { dropGroupLinks, earliestStart, enforce, linkProblem, relax, settleFreed, type EnforceResult } from "./schedule";
 import { addWorkdays, nextWorkday, workdaysBetween, workdaysThrough } from "./calendar";
 
 /**
@@ -465,19 +466,41 @@ export function moveDates(d: Draft, id: Id, start: Date): OpResult {
   // Moving a summary shifts every subtask by the same number of working days (counted in
   // the summary's region, stepped in each subtask's own), carrying each one's remembered
   // position along with it.
-  const delta = inTaskRegion(p, id, () => workdaysBetween(spanOf(p, id).start, to));
+  return shiftMany(d, [id], inTaskRegion(p, id, () => workdaysBetween(spanOf(p, id).start, to)));
+}
+
+/**
+ * Shift several tasks together by `delta` working days (negative: earlier), as one edit. A group
+ * brings everything inside it, so a task inside a selected group moves once, not twice. Each task
+ * steps in its own region's working days. Links still rule: a task can't go before what gates it,
+ * and what it gates is pushed later as needed.
+ *
+ * Where a task was placed (its remembered start) moves with it when everything gating it moves
+ * too, so it keeps its place relative to them. A task gated from outside the moved set moves from
+ * where it actually is, taking that as where it's now placed: shifting it is a deliberate move,
+ * like dragging it (else one held at its gate would shift its remembered start, still behind the
+ * gate, and snap straight back). Only when moving later: see below.
+ */
+export function shiftMany(d: Draft, ids: Id[], delta: number): OpResult {
+  const p = d.project;
   if (!delta) return {};
-  const leaves = descendantsOf(p, id).filter((c) => !hasChildren(p, c));
+  const leaves = new Set<Id>();
+  for (const id of ids) {
+    if (!p.tasks[id]) continue;
+    if (hasChildren(p, id)) for (const c of descendantsOf(p, id)) { if (!hasChildren(p, c)) leaves.add(c); }
+    else leaves.add(id);
+  }
   for (const c of leaves) {
     const t = d.task(c);
-    inTaskRegion(p, c, () =>
-      d.updateTask(c, {
-        start: addWorkdays(nextWorkday(t.start), delta),
-        planned: addWorkdays(nextWorkday(t.planned), delta),
-      }),
-    );
+    // (Earlier, its remembered start just steps back too: it can't pass the gate anyway, and
+    // keeping where it was placed lets it follow the gate back later.)
+    const outside = delta > 0 && incomingLinks(p, c).some((l) => !leaves.has(l.source));
+    inTaskRegion(p, c, () => {
+      const start = addWorkdays(nextWorkday(t.start), delta);
+      d.updateTask(c, { start, planned: outside ? start : addWorkdays(nextWorkday(t.planned), delta) });
+    });
   }
-  return relax(d, [id, ...leaves]);
+  return relax(d, [...leaves]);
 }
 
 /**
@@ -526,6 +549,25 @@ export function deleteLink(d: Draft, id: Id): OpResult {
   if (!l) return {};
   d.removeLink(id);
   return settleFreed(d, [l.target]);
+}
+
+/**
+ * Change a dependency's kind and/or lag (whole working days; negative overlaps the two). The task it
+ * gates follows the edit: pushed later if the link now asks more; if less, it snaps to the earliest
+ * its links allow (even before where it was placed: editing the link says where it should go).
+ */
+export function updateLink(d: Draft, id: Id, patch: { type?: LinkType; lag?: number }): OpResult {
+  const l = d.links[id];
+  if (!l) return {};
+  const type = patch.type ?? l.type;
+  const lag = Math.round(patch.lag ?? l.lag ?? 0);
+  if (type === l.type && lag === (l.lag ?? 0)) return {};
+  d.putLink({ ...l, type, lag });
+  // Asking less (a smaller lag, an overlap, another kind): the task snaps to what its links now
+  // allow, as when one of its links is removed; asking more pushes it.
+  const req = earliestStart(d.project, l.target);
+  if (req && req < d.task(l.target).start) return settleFreed(d, [l.target]);
+  return relax(d, [l.target]);
 }
 
 /**

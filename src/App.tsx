@@ -412,8 +412,6 @@ export default function App() {
             </button>
           ))}
         </div>
-        <span className="sep" />
-        <ExportMenu disabled={!current} onPng={onExportImage("png")} onCopy={onCopyImage} onPdf={onExportImage("pdf")} onFile={onExport} onMsp={onExportMsp} />
         {/* plan analysis: its own group, apart from the scale on the right. None of it, nor the
             scale, applies to the Overview, so there it's left out rather than greyed out. */}
         {!overview && (<>
@@ -472,9 +470,22 @@ export default function App() {
           Critical path
         </button>
         </>)}
+        {/* last in the group: it sends out what the controls before it set up (exports follow them) */}
+        <span className="sep" />
+        <ExportMenu disabled={!current} onPng={onExportImage("png")} onCopy={onCopyImage} onPdf={onExportImage("pdf")} onFile={onExport} onMsp={onExportMsp} />
         <span className="spacer" />
         {!overview && (<>
         {/* the scale, used all the time, nearer the work; Settings in the corner */}
+        <button
+          className="icon-btn find-btn"
+          title={`Find a task or owner (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘F" : "Ctrl+F"})`}
+          aria-label="Find"
+          disabled={!current || !chartApi}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => chartApi?.find()}
+        >
+          <Icon name="search" />
+        </button>
         <button
           className="icon-btn fit-btn"
           title="Fit the whole plan on screen"

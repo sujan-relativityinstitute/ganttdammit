@@ -22,10 +22,12 @@ import {
   setDone,
   setProgress,
   moveDates,
+  shiftMany,
+  updateLink,
   outdent,
   resize,
 } from "./ops";
-import { edit, emptyProject, isDone, spanOf, visibleRows, FF, SS, type Project } from "./project";
+import { edit, emptyProject, isDone, plannedSpanOf, spanOf, visibleRows, FF, SS, type Project } from "./project";
 import { enforce } from "./schedule";
 import { History } from "./history";
 import { parseEntry } from "../entry/parseEntry";
@@ -646,5 +648,166 @@ describe("⋮ + on a group: add as its last task, chained", () => {
     expect(p.tasks[res.id].parentId).toBe(ids.g);
     expect(Object.keys(p.links)).toHaveLength(0);
     expect(p.tasks[res.id].start.getTime()).toBe(spanOf(p, ids.sub).end.getTime());
+  });
+});
+
+describe("shiftMany (bulk shift)", () => {
+  it("moves several tasks together by the same working days, as one edit", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 2);
+      task(d, ids, "B", D(12, 10), 3);
+      task(d, ids, "C", D(12, 20), 1);
+    });
+    const p = edit(project, (d) => shiftMany(d, [ids.A, ids.B], 14)).project;
+    expect(span(p, ids.A)).toBe("12/15-12/16");
+    expect(span(p, ids.B)).toBe("12/24-12/26");
+    expect(span(p, ids.C)).toBe("12/20-12/20"); // not selected
+  });
+
+  it("a group brings its tasks, and a task inside a selected group moves once", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "G", D(12, 1), 1);
+      task(d, ids, "g1", D(12, 1), 2, "G");
+      task(d, ids, "g2", D(12, 5), 2, "G");
+    });
+    const p = edit(project, (d) => shiftMany(d, [ids.G, ids.g1], 3)).project;
+    expect(span(p, ids.g1)).toBe("12/4-12/5");
+    expect(span(p, ids.g2)).toBe("12/8-12/9");
+  });
+
+  it("steps over days off, in working days", () => {
+    setWorkWeek([false, true, true, true, true, true, false]); // Mon–Fri
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 3), 1); // Thu
+      task(d, ids, "B", D(12, 4), 1); // Fri
+    });
+    const p = edit(project, (d) => shiftMany(d, [ids.A, ids.B], 2)).project;
+    expect(span(p, ids.A)).toBe("12/7-12/7"); // Thu + 2 working days: Mon
+    expect(span(p, ids.B)).toBe("12/8-12/8"); // Fri + 2: Tue
+  });
+
+  it("links still rule: earlier stops at a gate outside the selection; later pushes what follows", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "Gate", D(12, 1), 5); // 12/1-12/5
+      task(d, ids, "A", D(12, 6), 2);
+      task(d, ids, "B", D(12, 8), 2);
+      task(d, ids, "Next", D(12, 10), 1);
+      addLink(d, ids.Gate, ids.A);
+      addLink(d, ids.B, ids.Next);
+    });
+    let p = edit(project, (d) => shiftMany(d, [ids.A, ids.B], -3)).project;
+    expect(span(p, ids.A)).toBe("12/6-12/7"); // held by Gate
+    expect(span(p, ids.B)).toBe("12/5-12/6"); // free to move
+    p = edit(project, (d) => shiftMany(d, [ids.A, ids.B], 4)).project;
+    expect(span(p, ids.B)).toBe("12/12-12/13");
+    expect(span(p, ids.Next)).toBe("12/14-12/14"); // pushed
+  });
+
+  it("a task held at a gate outside the selection still moves later with the rest", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "Gate", D(12, 1), 5); // 12/1-12/5
+      task(d, ids, "SMT", D(12, 2), 2); // placed 12/2, pushed to 12/6 by Gate
+      task(d, ids, "Step", D(12, 8), 2);
+      addLink(d, ids.Gate, ids.SMT);
+      addLink(d, ids.SMT, ids.Step);
+    });
+    expect(span(project, ids.SMT)).toBe("12/6-12/7");
+    let p = edit(project, (d) => shiftMany(d, [ids.SMT, ids.Step], 1)).project;
+    expect(span(p, ids.SMT)).toBe("12/7-12/8");
+    expect(span(p, ids.Step)).toBe("12/9-12/10");
+    p = edit(p, (d) => shiftMany(d, [ids.SMT, ids.Step], 1)).project;
+    expect(span(p, ids.SMT)).toBe("12/8-12/9");
+  });
+
+  it("dragging a group later moves a task in it that's held by a gate outside", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "Gate", D(12, 1), 5);
+      task(d, ids, "G", D(12, 1), 1);
+      task(d, ids, "SMT", D(12, 2), 2, "G");
+      task(d, ids, "Step", D(12, 8), 2, "G");
+      addLink(d, ids.Gate, ids.SMT);
+    });
+    const p = edit(project, (d) => moveDates(d, ids.G, D(12, 9))).project; // span 12/6 → 12/9: +3
+    expect(span(p, ids.SMT)).toBe("12/9-12/10");
+    expect(span(p, ids.Step)).toBe("12/11-12/12");
+  });
+
+  it("zero does nothing", () => {
+    const { project, ids } = build((d, ids) => task(d, ids, "A", D(12, 1), 2));
+    const r = edit(project, (d) => shiftMany(d, [ids.A], 0));
+    expect(span(r.project, ids.A)).toBe("12/1-12/2");
+  });
+});
+
+describe("updateLink (edit a dependency)", () => {
+  const pair = () =>
+    build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 5); // 12/1-12/5
+      task(d, ids, "B", D(12, 1), 3);
+      ids.l = addLink(d, ids.A, ids.B).id!; // B: 12/6-12/8
+    });
+
+  it("a lag waits that many working days; lowering it brings the task back", () => {
+    const { project, ids } = pair();
+    expect(span(project, ids.B)).toBe("12/6-12/8");
+    let p = edit(project, (d) => updateLink(d, ids.l, { lag: 2 })).project;
+    expect(span(p, ids.B)).toBe("12/8-12/10");
+    expect(p.links[ids.l].lag).toBe(2);
+    p = edit(p, (d) => updateLink(d, ids.l, { lag: 0 })).project;
+    expect(span(p, ids.B)).toBe("12/6-12/8");
+  });
+
+  it("a negative lag overlaps the two", () => {
+    const { project, ids } = pair();
+    const p = edit(project, (d) => updateLink(d, ids.l, { lag: -2 })).project;
+    expect(span(p, ids.B)).toBe("12/4-12/6");
+  });
+
+  it("changing the kind re-settles the task it gates", () => {
+    const { project, ids } = pair();
+    let p = edit(project, (d) => updateLink(d, ids.l, { type: SS })).project; // starts with A
+    expect(span(p, ids.B)).toBe("12/1-12/3");
+    p = edit(p, (d) => updateLink(d, ids.l, { type: FF })).project; // finishes with A
+    expect(span(p, ids.B)).toBe("12/3-12/5");
+    p = edit(p, (d) => updateLink(d, ids.l, { type: SS, lag: 1 })).project;
+    expect(span(p, ids.B)).toBe("12/2-12/4");
+  });
+
+  it("a task placed late still follows its edited link earlier", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "A", D(12, 1), 5);
+      task(d, ids, "B", D(12, 6), 3); // placed right after A
+      ids.l = addLink(d, ids.A, ids.B).id!;
+    });
+    let p = edit(project, (d) => updateLink(d, ids.l, { lag: -2 })).project;
+    expect(span(p, ids.B)).toBe("12/4-12/6");
+    p = edit(p, (d) => updateLink(d, ids.l, { lag: 0, type: SS })).project;
+    expect(span(p, ids.B)).toBe("12/1-12/3");
+  });
+
+  it("no change, or a missing link, does nothing", () => {
+    const { project, ids } = pair();
+    for (const [id, lag] of [[ids.l, 0], ["nope", 3]] as const) {
+      const p = edit(project, (d) => updateLink(d, id, { lag })).project;
+      expect(p.links).toEqual(project.links);
+      expect(span(p, ids.B)).toBe("12/6-12/8");
+    }
+  });
+});
+
+describe("plannedSpanOf (Planned Start / End columns)", () => {
+  it("is where a task was placed, before its links pushed it; a group spans its tasks'", () => {
+    const { project, ids } = build((d, ids) => {
+      task(d, ids, "Gate", D(12, 1), 5); // 12/1-12/5
+      task(d, ids, "G", D(12, 1), 1);
+      task(d, ids, "SMT", D(12, 2), 2, "G"); // placed 12/2, pushed to 12/6
+      task(d, ids, "Free", D(12, 3), 3, "G");
+      addLink(d, ids.Gate, ids.SMT);
+    });
+    const fmtSpan = (s: { start: Date; end: Date }) => `${fmt(s.start)}-${fmt(new Date(s.end.getTime() - 86_400_000))}`;
+    expect(span(project, ids.SMT)).toBe("12/6-12/7");
+    expect(fmtSpan(plannedSpanOf(project, ids.SMT))).toBe("12/2-12/3");
+    expect(fmtSpan(plannedSpanOf(project, ids.Free))).toBe("12/3-12/5"); // not pushed: same as its span
+    expect(fmtSpan(plannedSpanOf(project, ids.G))).toBe("12/2-12/5");
   });
 });

@@ -1,9 +1,9 @@
 import { holidayOn, inRegion, isNarrowDay, isWorkday, workdaysBetween, type ProjectCalendar } from "../model/calendar";
-import { addDays, daysBetween, inTaskRegion, isDone, isMilestone, nameWithRegion, regionOf, usesRegions, rollupProgress, spanOf, startOfDay, type Id, type LinkType, type Project, type Row } from "../model/project";
+import { SF, SS, addDays, plannedSpanOf, daysBetween, inTaskRegion, isDone, isMilestone, nameWithRegion, regionOf, usesRegions, rollupProgress, spanOf, startOfDay, type Id, type LinkType, type Project, type Row } from "../model/project";
 import { formatDate } from "../entry/dateFormat";
 import { BRAND_GAP, WORDMARK_FONT, WORDMARK_WEIGHT, logoUrl, wordmark } from "../brand";
 import { DAY_OFF_WIDTH, makeAxis, scaleRows, type ZoomLevel } from "./scale";
-import { LINK_BEHIND_W, LINK_W, BAR_H, BRACKET_TOP, GHOST_H, GHOST_SKEW, HOL_TAG_TOP, MS_GHOST_RAISE, ghostDrop, milestoneShadow, MS_HALF, MS_SIZE, PIN_RING, ROW_H, bracketPath, routeLinks, type Box } from "./Chart";
+import { LINK_BEHIND_W, LINK_W, BAR_H, BRACKET_TOP, GHOST_H, GHOST_SKEW, HOL_TAG_TOP, MS_GHOST_RAISE, ghostDrop, milestoneShadow, MS_HALF, MS_SIZE, PIN_RING, ROW_H, bracketPath, lagText, routeLinks, type Box } from "./Chart";
 import { holidayTags } from "./holidayTags";
 import { criticalPath } from "../model/critical";
 import { pinOverrun } from "../model/schedule";
@@ -30,7 +30,7 @@ export interface ExportInput {
   /** The project's calendar, for holiday names in group rows. */
   calendar: ProjectCalendar;
   /** The tasklist's optional columns, as shown (Start, Duration, End, Progress, Owner). */
-  columns: { id: "start" | "duration" | "end" | "progress" | "owner" | "variance"; label: string }[];
+  columns: { id: "start" | "duration" | "end" | "pstart" | "pend" | "progress" | "owner" | "variance"; label: string }[];
   /** "Owner's name in tasklist" (Preferences → View): the owner beside each name, unless there's an Owner column. */
   ownerNames: boolean;
 }
@@ -119,6 +119,8 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
     const t = r.task, span = spanOf(p, t.id);
     return id === "start" ? formatDate(span.start)
       : id === "end" ? formatDate(addDays(span.end, -1))
+      : id === "pstart" ? formatDate(plannedSpanOf(p, t.id).start)
+      : id === "pend" ? formatDate(addDays(plannedSpanOf(p, t.id).end, -1))
       : id === "duration" ? (!r.isSummary && t.duration === 0 ? "◆" : `${inTaskRegion(p, t.id, () => workdaysBetween(span.start, span.end))}d`)
       : id === "progress" ? `${Math.round(rollupProgress(p, t.id) * 100)}%`
       : id === "variance" ? varianceText(endVariance(p, t.id))
@@ -443,6 +445,23 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
       ctx.beginPath();
       pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.stroke();
+      // its lag, "+2d", beside where it leaves its task (as on screen)
+      const l = p.links[lid];
+      const m = l?.lag ? r.d.match(/^M\s*(-?[\d.]+)[ ,](-?[\d.]+)/) : null;
+      if (m) {
+        const fromStart = l.type === SS || l.type === SF;
+        ctx.save();
+        ctx.font = `600 10px ${font}`;
+        ctx.textAlign = fromStart ? "right" : "left";
+        ctx.lineWidth = 3;
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = T.bg;
+        const tx = Number(m[1]) + (fromStart ? -3 : 3), ty = Number(m[2]) - 5;
+        ctx.strokeText(lagText(l.lag), tx, ty);
+        ctx.fillStyle = T.muted;
+        ctx.fillText(lagText(l.lag), tx, ty);
+        ctx.restore();
+      }
     }
     ctx.setLineDash([]);
   };

@@ -13,6 +13,12 @@ const PATHS = {
     </>
   ),
   fit: <path d="M1.5 3.5v9M14.5 3.5v9M4 8h8M6.5 5.5 4 8l2.5 2.5M9.5 5.5 12 8l-2.5 2.5" />,
+  search: (
+    <>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.3 10.3 14 14" />
+    </>
+  ),
   calendar: <path d="M3 4.5h10v9H3zM3 7.5h10M6 3v3M10 3v3" />,
   columns: <path d="M2.5 3.5h11v9h-11zM6.5 3.5v9M10 3.5v9" />,
   owner: (

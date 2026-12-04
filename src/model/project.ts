@@ -155,6 +155,24 @@ export function spanOf(p: Project, id: Id): { start: Date; end: Date } {
 }
 
 /**
+ * Where a task was placed, before its links pushed it: its planned start, and that plus its length
+ * (in its region's working days). A group's spans its tasks' planned dates.
+ */
+export function plannedSpanOf(p: Project, id: Id): { start: Date; end: Date } {
+  const t = p.tasks[id];
+  const kids = childrenOf(p, id);
+  if (!kids.length) return { start: t.planned, end: inTaskRegion(p, id, () => endOf({ start: t.planned, duration: t.duration })) };
+  let start: Date | null = null;
+  let end: Date | null = null;
+  for (const k of kids) {
+    const s = plannedSpanOf(p, k.id);
+    if (!start || s.start < start) start = s.start;
+    if (!end || s.end > end) end = s.end;
+  }
+  return { start: start!, end: end! };
+}
+
+/**
  * Progress shown for a task: its own for a plain task; for a summary, its
  * subtasks' progress weighted by their working-day length.
  */
@@ -201,6 +219,30 @@ export function visibleRows(p: Project): Row[] {
   };
   walk(null, 0);
   return rows;
+}
+
+/** Every row in outline order, collapsed groups' contents included (for search). */
+export function outlineRows(p: Project): Row[] {
+  const rows: Row[] = [];
+  const walk = (parentId: Id | null, level: number) => {
+    for (const t of childrenOf(p, parentId)) {
+      const isSummary = hasChildren(p, t.id);
+      rows.push({ task: t, level, isSummary });
+      if (isSummary) walk(t.id, level + 1);
+    }
+  };
+  walk(null, 0);
+  return rows;
+}
+
+/** Search: a task's name or owner contains `q`, ignoring case and accents. */
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export function findTasks(p: Project, q: string): Id[] {
+  const needle = fold(q.trim());
+  if (!needle) return [];
+  return outlineRows(p)
+    .filter((r) => fold(r.task.text).includes(needle) || (!!r.task.owner && fold(r.task.owner).includes(needle)))
+    .map((r) => r.task.id);
 }
 
 export const incomingLinks = (p: Project, id: Id) => Object.values(p.links).filter((l) => l.target === id);

@@ -432,7 +432,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
     nameLabels.push({ id: r.task.id, text, x, y: b.mid + 4 + dy, w, bold: r.isSummary, left, barLeft: b.left });
     obstacles.push({ id: r.task.id, left: x - 4, right: x + w, top: b.top + 3 + dy, bottom: b.bottom - 3 + dy, name: true });
   }
-  const { routes, labelRoom } = routeLinks(links, box, (id) => isMilestone(p, id), obstacles);
+  const { routes, labelRoom } = routeLinks(links, box, (id) => isMilestone(p, id)); // obstacles: only for the dashed stretches behind bars, below
   const drawLinks = (dashed: boolean) => {
     ctx.lineWidth = dashed ? LINK_BEHIND_W : LINK_W; // with the density, as on screen
     ctx.setLineDash(dashed ? [3, 3] : []);

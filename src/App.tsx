@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatShort } from "./entry/dateFormat";
 import { toMspdi } from "./interchange/mspdi";
+import { tableToCsv } from "./interchange/table";
+import { tableToXlsx } from "./interchange/xlsx";
 import { openStore, type Project, type ProjectStore } from "./data";
 import { openBundleFromFile, saveBlobToFile, saveBundleToFile } from "./data/files";
 import { Chart, type ChartApi, type ZoomLevel } from "./chart/Chart";
@@ -347,6 +349,18 @@ export default function App() {
     await saveBlobToFile(new Blob([xml], { type: "application/xml" }), `${base}.xml`, { name: "Microsoft Project XML", ext: "xml" });
   });
 
+  // CSV / Excel: every task as a table, with the tasklist's columns in their order (interchange/table.ts).
+  const onExportSheet = (kind: "csv" | "xlsx") => () => {
+    if (!current || !chartApi) return;
+    const table = chartApi.table();
+    if (!table) return;
+    const base = current.name.replace(/[^\w\- ]+/g, "_") || "project";
+    const blob = kind === "csv" ? new Blob([tableToCsv(table)], { type: "text/csv" }) : tableToXlsx(table, current.name);
+    saveBlobToFile(blob, `${base}.${kind}`, kind === "csv" ? { name: "CSV", ext: "csv" } : { name: "Excel workbook", ext: "xlsx" }).catch(report);
+  };
+  const onExportCsv = onExportSheet("csv");
+  const onExportXlsx = onExportSheet("xlsx");
+
   const onImport = run(async (s) => {
     const bundle = await openBundleFromFile();
     if (!bundle) return;
@@ -472,7 +486,7 @@ export default function App() {
         </>)}
         {/* last in the group: it sends out what the controls before it set up (exports follow them) */}
         <span className="sep" />
-        <ExportMenu disabled={!current} onPng={onExportImage("png")} onCopy={onCopyImage} onPdf={onExportImage("pdf")} onFile={onExport} onMsp={onExportMsp} />
+        <ExportMenu disabled={!current} onPng={onExportImage("png")} onCopy={onCopyImage} onPdf={onExportImage("pdf")} onFile={onExport} onMsp={onExportMsp} onCsv={onExportCsv} onXlsx={onExportXlsx} />
         <span className="spacer" />
         {!overview && (<>
         {/* the scale, used all the time, nearer the work; Settings in the corner */}
@@ -586,7 +600,7 @@ export default function App() {
 }
 
 /** Export: a small menu under the button, PNG and PDF of the chart, or the project file. */
-function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile, onMsp }: { disabled: boolean; onPng: () => void; onCopy: () => void; onPdf: () => void; onFile: () => void; onMsp: () => void }) {
+function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile, onMsp, onCsv, onXlsx }: { disabled: boolean; onPng: () => void; onCopy: () => void; onPdf: () => void; onFile: () => void; onMsp: () => void; onCsv: () => void; onXlsx: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -627,6 +641,13 @@ function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile, onMsp }: { disable
           </button>
           <button type="button" role="menuitem" onClick={pick(onMsp)}>
             MS Project file<span>.xml, opens in Microsoft Project</span>
+          </button>
+          <hr role="separator" />
+          <button type="button" role="menuitem" onClick={pick(onXlsx)}>
+            Excel workbook<span>.xlsx, the tasks as a table, with your columns</span>
+          </button>
+          <button type="button" role="menuitem" onClick={pick(onCsv)}>
+            CSV<span>the same table, for any spreadsheet</span>
           </button>
         </div>
       )}

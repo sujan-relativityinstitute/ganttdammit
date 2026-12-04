@@ -42,6 +42,7 @@ import { buildOverview } from "../model/overview";
 import { OverviewView } from "./Overview";
 import { LinkEditor } from "./LinkEditor";
 import { FindBar } from "./FindBar";
+import { tableToHtml, tableToTsv, taskTable, type Table, type TableCol } from "../interchange/table";
 import { drawOverview } from "./exportOverview";
 import { baselineOf, baselineTakenAt, endVariance, hasBaseline, varianceText } from "../model/baseline";
 import { criticalPath } from "../model/critical";
@@ -114,6 +115,8 @@ export interface ChartApi {
   fit(): { level: ZoomLevel; value: number } | null;
   /** Search (⌘F): open the find bar, or back to its field if it's open. */
   find(): void;
+  /** Every task as a table, with the tasklist's columns (for the CSV / Excel exports). */
+  table(): Table | null;
 }
 
 interface Props {
@@ -355,9 +358,10 @@ const COLUMNS: { id: ColumnId; label: string; width: number }[] = [
   { id: "start", label: "Start", width: 82 },
   { id: "duration", label: "Duration", width: 64 },
   { id: "end", label: "End", width: 82 },
-  // where it was placed, before its links pushed it (read-only; amber when they have)
-  { id: "pstart", label: "Planned Start", width: 96 },
-  { id: "pend", label: "Planned End", width: 96 },
+  // the date set for it, before its links pushed it (read-only; amber when they have). Not "planned":
+  // to most PMs that means the baseline, which is something else.
+  { id: "pstart", label: "Target Start", width: 96 },
+  { id: "pend", label: "Target End", width: 96 },
   { id: "progress", label: "Progress", width: 72 },
   { id: "owner", label: "Owner", width: 96 },
   { id: "variance", label: "Variance", width: 72 },
@@ -400,6 +404,8 @@ type Editing = {
   /** Drawn on the timeline: a stand-alone task; Enter just saves (no next row, no links). */
   single?: boolean;
   restore?: Link[];
+  /** Owner or % done typed while several tasks are selected: it goes to all of them. */
+  group?: Id[];
 };
 /**
  * A bar being dragged. x0 is where the press was (client px); cx0/cy0 the same point on the
@@ -528,6 +534,31 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     if (id !== selectedRef.current) keepExtra.current = true;
     setSelected(id);
   };
+  /**
+   * Edit several at once: acting on one of several selected tasks (its done box, colour, owner or
+   * % done) acts on all of them, as one step. The selection it belongs to, or null when it's alone.
+   */
+  const extraRef = useRef(extra);
+  extraRef.current = extra;
+  const groupFor = (id: Id): Id[] | null => {
+    const ex = extraRef.current, sel = selectedRef.current;
+    if (!ex.size || (id !== sel && !ex.has(id))) return null;
+    return [...new Set([...ex, ...(sel ? [sel] : [])])];
+  };
+  const many = (n: number, what: string) => n > 1 && toast(`${what} for ${n} tasks`);
+  /** Focus `id`, one of the selected tasks, keeping all of them selected (the old focus included). */
+  const refocus = (id: Id) => {
+    const old = selectedRef.current;
+    if (old === id) return;
+    keepExtra.current = true;
+    setExtra((e) => {
+      const n = new Set(e);
+      if (old) n.add(old);
+      n.delete(id);
+      return n;
+    });
+    setSelected(id);
+  };
   useEffect(() => {
     // Any ordinary selection change (click, Escape, delete…) drops the extra rows.
     if (keepExtra.current) keepExtra.current = false;
@@ -563,12 +594,17 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   const pickColor = (id: Id, key: string | null) => {
     setStripOpen(null);
     setStripShut(id);
-    act((d) => setColor(d, id, key));
+    const ids = groupFor(id) ?? [id];
+    act((d) => ids.forEach((i) => d.tasks[i] && setColor(d, i, key)));
+    many(ids.length, key ? "Colour set" : "Colour set to automatic");
   };
   const [progDrag, setProgDrag] = useState<{ id: Id; value: number } | null>(null);
   const [columnMenu, setColumnMenu] = useState(false);
   const [order, setOrder] = useState<ColumnId[]>(loadOrder);
   const shownColumns = order.map((id) => COLUMNS.find((c) => c.id === id)!).filter((c) => columns.includes(c.id));
+  // The same columns, in the same order, for copied rows and the CSV / Excel exports.
+  const tableColsRef = useRef<TableCol[]>([]);
+  tableColsRef.current = shownColumns.map((c) => c.id);
   // A column heading being dragged: the column follows the pointer by `dx` from its slot.
   const [colDrag, setColDrag] = useState<{ id: ColumnId; dx: number } | null>(null);
   const [widths, setWidths] = useState<ColWidths>(loadWidths);
@@ -581,7 +617,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       const samples = [new Date(2026, 11, 28), new Date(2026, 8, 30), new Date(2026, 4, 31)];
       const w = Math.ceil(Math.max(...samples.map((d) => ctx.measureText(DATE_FORMATS[dateFormat].full(d)).width))) + 18;
       setWidths((ws) => {
-        const pw = Math.max(w, Math.ceil(ctx.measureText("Planned Start").width) + 18);
+        const pw = Math.max(w, Math.ceil(ctx.measureText("Target Start").width) + 18);
         const next = { ...ws, start: Math.max(MIN_COL_W, w), end: Math.max(MIN_COL_W, w), pstart: pw, pend: pw };
         localStorage.setItem(WIDTHS_KEY, JSON.stringify(next));
         return next;
@@ -900,7 +936,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
 
   // ---- toolbar API + dev handle ---------------------------------------------------
   const target = () => editing?.id ?? selected;
-  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false, note: () => {}, fit: () => null, find: () => {} });
+  const apiRef = useRef<ChartApi>({ indent: () => {}, outdent: () => {}, undo: () => {}, redo: () => {}, exportImage: async () => null, setBaseline: () => {}, clearBaseline: () => {}, hasBaseline: () => false, note: () => {}, fit: () => null, find: () => {}, table: () => null });
   apiRef.current.setBaseline = () => {
     const had = (() => { const p = proj.current(); return !!p && hasBaseline(p); })();
     act((d) => setBaseline(d));
@@ -908,6 +944,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   };
   apiRef.current.note = (text) => toast(text);
   apiRef.current.find = () => setFind((f) => ({ ...f, open: true, focusKey: f.focusKey + 1 }));
+  apiRef.current.table = () => {
+    const p = proj.current();
+    return p ? taskTable(p, outlineRows(p).map((r) => ({ id: r.task.id, level: r.level })), tableColsRef.current) : null;
+  };
   // Fit to screen: the zoom that shows the whole plan across the timeline (App applies it).
   apiRef.current.fit = () => {
     const p = proj.current(), el = scrollRef.current;
@@ -1019,8 +1059,11 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
         : t.text === DEFAULT_TASK_NAME ? "" : t.text;
       setDraft(value);
       setInvalid(null);
-      setSelected(id);
-      setEditing({ id, mode, fresh: !!opts.fresh, chainPrev: opts.chainPrev ?? null, caret: value ? "all" : "start", insert: opts.insert, restore: opts.restore, single: opts.single });
+      // Owner or % done on one of several selected: it'll go to all of them, so they stay selected.
+      const group = mode === "owner" || mode === "progress" ? groupFor(id) : null;
+      if (group) refocus(id);
+      else setSelected(id);
+      setEditing({ id, mode, fresh: !!opts.fresh, chainPrev: opts.chainPrev ?? null, caret: value ? "all" : "start", insert: opts.insert, restore: opts.restore, single: opts.single, group: group ?? undefined });
       setFocusTick((n) => n + 1);
     },
     [proj],
@@ -1060,8 +1103,15 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     [proj],
   );
   const applyCell = useCallback(
-    (mode: ColumnId, id: Id, text: string) => {
+    (mode: ColumnId, id: Id, text: string, group?: Id[]) => {
       if (!text.trim()) return;
+      if (mode === "progress" && group) {
+        // % done typed on one of several selected: all their plain tasks (groups follow theirs).
+        const ids = group.filter((i) => proj.current()?.tasks[i] && !hasKids(proj.current()!, i));
+        run((d) => void ids.forEach((i) => setProgress(d, i, parseInt(text, 10) / 100)));
+        if (ids.length > 1) toast(`${parseInt(text, 10)}% done for ${ids.length} tasks`);
+        return;
+      }
       run((d) => {
         const t = d.task(id);
         const span = spanOf(d.project, id);
@@ -1083,7 +1133,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       const e = editing;
       if (!e) return;
       if (e.mode === "owner") {
-        act((d) => d.tasks[e.id] && setOwner(d, e.id, draft));
+        const ids = e.group?.filter((i) => proj.current()?.tasks[i] && !hasKids(proj.current()!, i)) ?? [e.id];
+        act((d) => ids.forEach((i) => d.tasks[i] && setOwner(d, i, draft)));
+        many(ids.length, draft.trim() ? `Owner set to ${draft.trim()}` : "Owner cleared");
         setEditing(null);
         return;
       }
@@ -1095,7 +1147,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
           else setEditing(null);
           return;
         }
-        applyCell(e.mode, e.id, draft);
+        applyCell(e.mode, e.id, draft, e.group);
         setEditing(null);
         return;
       }
@@ -1223,10 +1275,22 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
           if (!ids.length || !p) return;
           ev.preventDefault();
           clipboard = copyTasks(p, ids);
-          // Also put the names on the system clipboard, indented, for pasting into notes.
-          const depth = (id: Id) => clipboard!.tasks.filter((x) => ancestorsOf(p, id).includes(x.id)).length;
-          clipboardText = clipboard.tasks.map((x) => "  ".repeat(depth(x.id)) + x.text).join("\n");
-          void navigator.clipboard?.writeText(clipboardText).catch(() => {});
+          // Also on the system clipboard as a table (spreadsheet rows; an HTML table for email and
+          // documents), with the tasklist's columns: see interchange/table.ts. Pasted back in here,
+          // it's recognised and pastes the tasks themselves, links and all.
+          const copied = new Set(clipboard.tasks.map((x) => x.id));
+          const depth = (id: Id) => ancestorsOf(p, id).filter((a) => copied.has(a)).length;
+          const rows = outlineRows(p).filter((r) => copied.has(r.task.id)).map((r) => ({ id: r.task.id, level: depth(r.task.id) }));
+          const table = taskTable(p, rows, tableColsRef.current);
+          clipboardText = tableToTsv(table, fullDate);
+          const html = tableToHtml(table, fullDate);
+          void (async () => {
+            try {
+              await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([clipboardText], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })]);
+            } catch {
+              await navigator.clipboard?.writeText(clipboardText).catch(() => {});
+            }
+          })();
           toast(`Copied ${clipboard.tasks.length} task${clipboard.tasks.length === 1 ? "" : "s"}`);
         }
         return;
@@ -1351,7 +1415,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
         setExtra(new Set(roots.slice(0, -1)));
         focusKeeping(roots[roots.length - 1]); // the pasted tasks end up selected
       };
-      if (clipboard && (!text.trim() || text === clipboardText)) {
+      if (clipboard && (!text.trim() || text.replace(/\r\n/g, "\n").trimEnd() === clipboardText.trimEnd())) {
         ev.preventDefault();
         const clip = clipboard;
         select(act((d) => pasteTasks(d, clip, after && d.tasks[after] ? after : null)) ?? []);
@@ -1547,7 +1611,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     if (ev.button !== 0) return;
     ev.stopPropagation();
     ev.preventDefault();
-    setSelected(id);
+    const group = groupFor(id);
+    if (group) refocus(id);
+    else setSelected(id);
     const bar = (ev.currentTarget as HTMLElement).closest(".gd-bar")!.getBoundingClientRect();
     const steps = Math.round(100 / progressStep); // e.g. 10% → 10 steps
     const valueAt = (x: number) => Math.max(0, Math.min(1, Math.round(((x - bar.left) / bar.width) * steps) / steps));
@@ -1561,7 +1627,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
       setProgDrag(null);
-      run((d) => setProgress(d, id, value));
+      const p = proj.current();
+      const ids = group ? group.filter((i) => p?.tasks[i] && !hasKids(p, i)) : [id];
+      run((d) => void ids.forEach((i) => setProgress(d, i, value)));
+      many(ids.length, `${Math.round(value * 100)}% done`);
     };
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
@@ -1820,7 +1889,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       setFocusTick((n) => n + 1);
       return;
     }
-    applyCell(e.mode, e.id, text);
+    applyCell(e.mode, e.id, text, e.group);
     setEditing(null);
   };
   const openPicker = (btn: HTMLElement) => setPicker({ anchor: btn.getBoundingClientRect() });
@@ -1878,20 +1947,7 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
   const tlName = (id: Id) => nameWithRegion(project, id, showRegions);
   const routeDeps = [links, rows, barBox, project, calendar];
   if (!routeCache.current || routeCache.current.deps.some((d, i) => d !== routeDeps[i])) routeCache.current = { deps: routeDeps, value: (() => {
-    const obstacles: { id: Id; left: number; right: number; top: number; bottom: number; name?: boolean }[] = [];
-    for (const r of rows) {
-      const b = barBox(project, r.task.id);
-      if (!b) continue;
-      // Its name, left of the bar (as .gd-bar-text: 19px clear of it, 11px type), is in the way too.
-      const w = labelWidth(tlName(r.task.id), r.isSummary);
-      if (w) obstacles.push({ id: r.task.id, left: b.left - 19 - w - 4, right: b.left - 19, top: b.top + 3, bottom: b.bottom - 3, name: true });
-      if (r.isSummary) continue; // brackets are open space
-      if (isMilestone(project, r.task.id)) {
-        const c = b.left + b.width / 2; // just the diamond
-        obstacles.push({ id: r.task.id, left: c - MS_HALF, right: c + MS_HALF, top: b.mid - MS_HALF, bottom: b.mid + MS_HALF });
-      } else obstacles.push({ id: r.task.id, left: b.left, right: b.right, top: b.top, bottom: b.bottom });
-    }
-    return routeLinks(links, (id) => barBox(project, id), (id) => isMilestone(project, id), obstacles);
+    return routeLinks(links, (id) => barBox(project, id), (id) => isMilestone(project, id));
   })() };
   const { routes, labelRoom } = routeCache.current.value;
   /**
@@ -2168,8 +2224,8 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                       title={
                         planned
                           ? pushed > 0
-                            ? `Placed on ${shortDate(ps!.start)}; its links moved it ${pushed} working day${pushed === 1 ? "" : "s"} later, to ${shortDate(span.start)}`
-                            : isSummary ? "Where its tasks were placed" : "Where you placed it (its links haven't moved it)"
+                            ? `Target ${shortDate(ps!.start)}; its links moved it ${pushed} working day${pushed === 1 ? "" : "s"} later, to ${shortDate(span.start)}`
+                            : isSummary ? "Its tasks' target dates" : "The date you set (its links haven't moved it)"
                           : derived ? "Follows its subtasks" : `Double-click to edit ${c.label.toLowerCase()}`
                       }
                       onDoubleClick={() => !derived && startEdit(t.id, c.id)}
@@ -2350,7 +2406,11 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
                         title={done ? "Done: click to restore its progress" : "Mark done (100%)"}
                         aria-label={done ? "Mark not done" : "Mark done"}
                         onDoubleClick={(ev) => ev.stopPropagation()}
-                        onClick={() => act((d) => setDone(d, t.id, !done))}
+                        onClick={() => {
+                          const ids = groupFor(t.id) ?? [t.id];
+                          act((d) => ids.forEach((i) => d.tasks[i] && setDone(d, i, !done)));
+                          many(ids.length, done ? "Marked not done" : "Marked done");
+                        }}
                       >
                         {done && (
                           <svg viewBox="0 0 12 12" aria-hidden="true">
@@ -2710,22 +2770,6 @@ function chevron(x: number, y: number, dir: "down" | "up" | "left" | "right"): s
 }
 
 type Tip = { x: number; y: number; dir: "down" | "up" | "left" | "right" };
-/** A timeline name's width in px (11px type; bold for groups), measured once per text. */
-const labelWidths = new Map<string, number>();
-let measureCtx: CanvasRenderingContext2D | null = null;
-function labelWidth(text: string, bold: boolean): number {
-  if (!text) return 0;
-  const key = (bold ? "b|" : "|") + text;
-  const hit = labelWidths.get(key);
-  if (hit !== undefined) return hit;
-  measureCtx ??= document.createElement("canvas").getContext("2d");
-  if (!measureCtx) return text.length * 6;
-  measureCtx.font = `${bold ? 700 : 400} 11px ${getComputedStyle(document.body).fontFamily}`;
-  const w = Math.min(240, Math.ceil(measureCtx.measureText(text).width)); // .gd-label caps it at 240px
-  labelWidths.set(key, w);
-  return w;
-}
-
 /**
  * While dragging (a bar or a new link), scroll the timeline when the pointer is within EDGE px
  * of its visible edge or past it: faster the deeper in, by time (not per frame), so it's the
@@ -2796,8 +2840,7 @@ const slackNote = (s: number | undefined) =>
 
 /** A link's drawn route: the line, its arrowhead, and the arrow's point (for the remove ✕). */
 type Route = { d: string; head: string; tip: Tip };
-/** Clearance kept around bars, and between two links' vertical runs (same as fanned arrows). */
-const BAR_MARGIN = 4;
+/** Clearance kept between two links' vertical runs (just under a lane). */
 let CHANNEL_GAP = LANE_GAP - 0.5;
 /** A side entry's horizontal run into the target, at least, where there's room. */
 let SIDE_RUN = 4 * LANE_GAP;
@@ -2806,9 +2849,8 @@ let SIDE_RUN = 4 * LANE_GAP;
  * Routes every link so each one reads unambiguously: where it starts, where it ends, and
  * which task it gates. The rules:
  *
- * Obstacles: plain bars, milestone diamonds and task names (with BAR_MARGIN around them)
- *   in any row but the link's own two. A vertical run may not pass through one or along
- *   its end. Group brackets are open, so not obstacles (their names are).
+ * Nothing in between decides a path: lines pass behind other bars (dashed there, .gd-links-over)
+ *   and across names (whose halo breaks the line around their letters).
  * Finish-to-start (and anything into a milestone): top first, decided by counting, not by
  *   pixels, so zooming changes the lengths of the lines, not their shape:
  *   - onto the target's top just inside its start, up to MAX_TOP of them side by side (rising onto
@@ -2818,8 +2860,11 @@ let SIDE_RUN = 4 * LANE_GAP;
  *     several fan apart vertically
  *   Lines pass behind other bars (that stretch dashed, .gd-links-over) and across names (the
  *   name's halo breaks the line around its letters); they don't hunt for open space.
- * Start-to-start, finish-to-finish, start-to-finish: they loop out beside the bars; the
- *   loop steps further out until its vertical run is clear.
+ * Start-to-start, finish-to-finish, start-to-finish: also by position only: out of the source's
+ *   start or end, down a column just past both ends (before both starts, after both ends, or between
+ *   the target's end and the source's start), into the target's start or end; arrows into one end fan
+ *   and nest with any others there. Start-to-finish into a target reaching past the source's start
+ *   goes down to the row line, across past the target's end, and down into it.
  * No shared columns: two links' vertical runs that overlap may not be closer than
  *   CHANNEL_GAP, even when they leave the same task: two arrows sharing a column hide the
  *   shorter one inside the longer (each must read on its own).
@@ -2832,28 +2877,22 @@ export function routeLinks(
   links: { id: string; source: Id; target: Id; type: LinkType }[],
   box: (id: Id) => Box | null,
   milestone: (id: Id) => boolean,
-  obstacles: { id: Id; left: number; right: number; top: number; bottom: number; name?: boolean }[],
 ): { routes: Map<string, Route>; labelRoom: Map<Id, number> } {
   const { lanes, side: sideIn } = dropLanes(links, box, milestone);
   const routes = new Map<string, Route>();
   const labelRoom = new Map<Id, number>();
   const runs: { x: number; lo: number; hi: number; source: Id }[] = [];
-  const sides = new Map<Id, { id: string; x1: number; y1: number; x: number; entry: number; mid: number }[]>();
+  // Arrows entering a bar's end from beside it, by target and end ("id|L": its start, pointing
+  // right; "id|R": its end, pointing left). Drawn last, fanned, so they don't land on each other.
+  type SideIn = { id: string; x1: number; y1: number; x: number; entry: number; mid: number; dir: 1 | -1 };
+  const sides = new Map<string, SideIn[]>();
+  const addSide = (key: string, e: SideIn) => sides.set(key, [...(sides.get(key) ?? []), e]);
   const todo = links
     .map((l) => ({ l, s: box(l.source), t: box(l.target) }))
     .filter((x): x is { l: (typeof links)[number]; s: Box; t: Box } => !!x.s && !!x.t)
     .sort((a, b) => Math.abs(a.t.mid - a.s.mid) - Math.abs(b.t.mid - b.s.mid));
 
   for (const { l, s, t } of todo) {
-    const clear = (x: number, y0: number, y1: number) => {
-      const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
-      for (const o of obstacles) {
-        if (o.id === l.source || o.id === l.target) continue;
-        if (x > o.left - BAR_MARGIN && x < o.right + BAR_MARGIN && o.bottom > lo && o.top < hi) return false;
-      }
-      for (const r of runs) if (Math.abs(r.x - x) < CHANNEL_GAP && r.hi > lo && r.lo < hi) return false;
-      return true;
-    };
     const clearOfLinks = (x: number, y0: number, y1: number, gap = CHANNEL_GAP) => {
       const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
       return !runs.some((r) => Math.abs(r.x - x) < gap && r.hi > lo && r.lo < hi);
@@ -2902,7 +2941,7 @@ export function routeLinks(
       const lo = ms ? t.left + 1 : t.left + 2, hi = ms ? t.right - 1 : Math.max(lo, t.right - 4);
       const topOrder = [0, 1, 2, 3, 4, 5, 6, -1];
       let col = sideOK ? free(sideStart, y1, t.mid, x1 + 6, sideStart, [0, -1, -2, -3, -4, -5, -6], NaN) : NaN;
-      if (sideOK && Number.isNaN(col) && Number.isNaN(free(x0, y1, tipY(x0), lo, hi, topOrder, NaN))) col = sides.get(l.target)?.[0]?.x ?? sideStart;
+      if (sideOK && Number.isNaN(col) && Number.isNaN(free(x0, y1, tipY(x0), lo, hi, topOrder, NaN))) col = sides.get(`${l.target}|L`)?.[0]?.x ?? sideStart;
       // And the other way: a top arrival with no clear spot on the top (a bar too short for another
       // arrowhead, or every spot there taken by other lines) comes in from the side, when it has
       // room for the bend and a clear column there; failing that, it squeezes onto the top.
@@ -2910,9 +2949,7 @@ export function routeLinks(
         col = free(sideStart, y1, t.mid, x1 + 6, sideStart, [0, -1, -2, -3, -4, -5, -6], NaN);
       if (!Number.isNaN(col)) {
         take(col, y1, t.mid, { d: "", head: "", tip: { x: entry, y: t.mid, dir: "right" } }); // drawn below, fanned
-        const into = sides.get(l.target) ?? [];
-        into.push({ id: l.id, x1, y1, x: col, entry, mid: t.mid });
-        sides.set(l.target, into);
+        addSide(`${l.target}|L`, { id: l.id, x1, y1, x: col, entry, mid: t.mid, dir: 1 });
         labelRoom.set(l.target, Math.max(labelRoom.get(l.target) ?? 0, entry - col));
         continue;
       }
@@ -2921,44 +2958,71 @@ export function routeLinks(
       continue;
     }
 
-    // Start-to-start, finish-to-finish, start-to-finish: out beside the bars and back in.
-    const fromX = l.type === SS || l.type === SF ? s.left : s.right;
-    const toX = l.type === SS ? t.left : t.right;
-    const intoLeft = l.type === SS; // arrow enters from the left (pointing right)
-    const outward = l.type === SS || l.type === SF ? -1 : 1;
-    const out0 = outward < 0 ? Math.min(fromX, toX) - 12 : Math.max(fromX, toX) + 12;
-    let out = out0;
-    for (let k = 0; k < 16; k++) {
-      const x = out0 + outward * k * CHANNEL_GAP;
-      if (clear(x, s.mid, t.mid)) { out = x; break; }
+    // Start-to-start, finish-to-finish, start-to-finish: by position only, like finish-to-start.
+    // Out of the source's start (SS, SF) or end (FF), down a column beside the bars, and into the
+    // target's start (SS, pointing right) or end (FF, SF, pointing left). The column sits OUT past
+    // both ends: before both starts (SS), after both ends (FF), or between the target's end and the
+    // source's start (SF), nearest the target. Lines pass behind bars (dashed); a column only steps
+    // a lane over (outward) to keep clear of other links' columns.
+    const exitL = l.type === SS || l.type === SF; // leaves the source's start
+    const intoL = l.type === SS; // enters the target's start
+    const x1 = exitL ? s.left : s.right, y1 = s.mid;
+    const entry = intoL ? t.left : t.right;
+    const OUT = 2 * LANE_GAP;
+    let lo = -Infinity, hi = Infinity;
+    if (exitL) hi = Math.min(hi, x1 - OUT); else lo = Math.max(lo, x1 + OUT);
+    if (intoL) hi = Math.min(hi, entry - OUT); else lo = Math.max(lo, entry + OUT);
+    if (lo <= hi) {
+      const c0 = intoL ? hi : lo; // nearest the target
+      const step = intoL ? -1 : 1; // outward (SF: toward its source, within the gap)
+      let col = c0;
+      for (let k = 0; k <= 6; k++) {
+        const x = c0 + step * k * LANE_GAP;
+        if (x < lo - 0.01 || x > hi + 0.01) break;
+        if (clearOfLinks(x, y1, t.mid)) { col = x; break; }
+      }
+      take(col, y1, t.mid, { d: "", head: "", tip: { x: entry, y: t.mid, dir: intoL ? "right" : "left" } }); // drawn below, fanned
+      addSide(`${l.target}|${intoL ? "L" : "R"}`, { id: l.id, x1, y1, x: col, entry, mid: t.mid, dir: intoL ? 1 : -1 });
+      if (intoL) labelRoom.set(l.target, Math.max(labelRoom.get(l.target) ?? 0, entry - col));
+      continue;
     }
-    take(out, s.mid, t.mid, {
-      d: rounded([[fromX, s.mid], [out, s.mid], [out, t.mid], [intoLeft ? toX - HEAD_MITER - 1 : toX + HEAD_MITER + 1, t.mid]]),
-      head: chevron(toX, t.mid, intoLeft ? "right" : "left"),
-      tip: { x: toX, y: t.mid, dir: intoLeft ? "right" : "left" },
+    // Start-to-finish where the target reaches past the source's start: out of the start, down to the
+    // line between the source's row and the next, across past the target's end, and down into it.
+    const c1 = x1 - OUT, c2 = entry + OUT;
+    const yb = down ? s.mid + ROW_H / 2 - 0.5 : s.mid - ROW_H / 2 + 0.5;
+    runs.push({ x: c1, lo: Math.min(y1, yb), hi: Math.max(y1, yb), source: l.source });
+    take(c2, yb, t.mid, {
+      d: rounded([[x1, y1], [c1, y1], [c1, yb], [c2, yb], [c2, t.mid], [entry + HEAD_MITER + 1, t.mid]]),
+      head: chevron(entry, t.mid, "left"),
+      tip: { x: entry, y: t.mid, dir: "left" },
     });
   }
-  // Side entries into one target fan apart vertically, a lane each, each with its own arrowhead.
-  // So the lines don't cross: from above, the column nearest the target turns in highest; from
-  // below, lowest; links from above take the upper lanes.
+  // Arrows into one end of a bar fan apart vertically, a lane each, each with its own arrowhead,
+  // and nest so the lines don't cross: from above, the column nearest the target turns in highest;
+  // from below, lowest; links from above take the upper lanes.
   for (const into of sides.values()) {
-    // Columns first: among the links coming from above, the one from the highest row takes the
-    // column nearest the target, so its line passes right of where the lower rows' lines turn
-    // (and the mirror for links from below). Only when each column still lies after its own source.
+    const near = (e: SideIn) => e.dir * e.x; // larger: nearer the target's end
+    // Columns first: among the links from above, the one from the highest row takes the column
+    // furthest along the way the lines run from their sources (so it passes beyond where the lower
+    // rows' lines turn down); the mirror for links from below. Only when they all run the same way,
+    // and each column still lies on the right side of its own source and of the target's end.
     for (const fromAbove of [true, false]) {
       const g = into.filter((e) => (e.y1 < e.mid) === fromAbove);
       if (g.length < 2) continue;
-      const cols = g.map((e) => e.x).sort((a, b) => b - a); // nearest the target first
+      const run = Math.sign(g[0].x - g[0].x1);
+      if (!run || g.some((e) => Math.sign(e.x - e.x1) !== run)) continue;
+      const cols = g.map((e) => e.x).sort((a, b) => run * (b - a)); // furthest along first
       const order = [...g].sort((a, b) => (fromAbove ? a.y1 - b.y1 : b.y1 - a.y1)); // furthest row first
-      if (order.every((e, k) => cols[k] >= e.x1 + 6)) order.forEach((e, k) => (e.x = cols[k]));
+      const fits = order.every((e, k) => run * (cols[k] - e.x1) >= 6 && e.dir * (e.entry - cols[k]) >= 6);
+      if (fits) order.forEach((e, k) => (e.x = cols[k]));
     }
-    into.sort((a, b) => (a.y1 < a.mid) === (b.y1 < b.mid) ? (a.y1 < a.mid ? b.x - a.x : a.x - b.x) : a.y1 - b.y1);
+    into.sort((a, b) => (a.y1 < a.mid) === (b.y1 < b.mid) ? (a.y1 < a.mid ? near(b) - near(a) : near(a) - near(b)) : a.y1 - b.y1);
     into.forEach((e, k) => {
       const y = e.mid + (k - (into.length - 1) / 2) * Math.min(LANE_GAP, (BAR_H - 4) / Math.max(1, into.length - 1)); // within the bar's height
       routes.set(e.id, {
-        d: rounded([[e.x1, e.y1], [e.x, e.y1], [e.x, y], [e.entry - HEAD_MITER - 1, y]]),
-        head: chevron(e.entry, y, "right"),
-        tip: { x: e.entry, y, dir: "right" },
+        d: rounded([[e.x1, e.y1], [e.x, e.y1], [e.x, y], [e.entry - e.dir * (HEAD_MITER + 1), y]]),
+        head: chevron(e.entry, y, e.dir > 0 ? "right" : "left"),
+        tip: { x: e.entry, y, dir: e.dir > 0 ? "right" : "left" },
       });
     });
   }

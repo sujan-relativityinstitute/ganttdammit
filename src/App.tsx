@@ -633,7 +633,7 @@ function ExportMenu({ disabled, onPng, onCopy, onPdf, onFile, onMsp, onCsv, onXl
             PNG image<span>for slides</span>
           </button>
           <button type="button" role="menuitem" onClick={pick(onPdf)}>
-            PDF<span>to send or print</span>
+            PDF<span>sharp at any size, with text you can search and copy</span>
           </button>
           <hr role="separator" />
           <button type="button" role="menuitem" onClick={pick(onFile)}>

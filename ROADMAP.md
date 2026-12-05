@@ -51,7 +51,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [x] Each group shows its region once the plan uses regions: "Assembly (TW)" on the timeline, and in the names column and timeline of PNG / PDF exports
 - [x] Holiday names in group rows, over the holiday between round-cornered brackets; a View setting (on by default); in exports too
 - [x] Deleting a project: archives its project file first, fades it with a 10-second countdown under the Delete button (Undo / ⌘Z keeps it, Esc deletes now); Recently deleted in the project list restores any of the last 30
-- [ ] Regions: set on individual tasks, owner → region, built-in country holiday lists
+- [ ] Regions: owner → region, built-in country holiday lists
 - [x] Gated tasks: dragging the start edge left does nothing
 
 ## Now
@@ -85,9 +85,7 @@ A running list of planned features, checked off as they ship. The guiding goal: 
 - [ ] v2: rows by region or by owner; several projects on one view (a portfolio "Roadmap"); Now / Next / Later layout
 - [x] Copy image (Export menu): the PNG on the clipboard, to paste into slides, email or chat
 - [x] Export PNG / PDF, presentation-proportioned, in the current theme (light or dark); follows the tasklist columns, owner names and gridlines settings; logo and wordmark top right
-- [ ] Export SVG (vector); a vector PDF with selectable text
-- [ ] Print / fit to pages
-- [ ] Self-contained interactive HTML export
+- [x] Vector PDF with selectable text (timeline and Overview slide): shapes stay sharp at any size; Roboto embedded, text searchable and copyable (Latin, Greek, Cyrillic, Vietnamese; other scripts and the logo as sharp pictures); same drawing code as the PNG, no library
 
 ## Interchange
 - [x] Paste-to-timeline: indented / bulleted / numbered lists and Markdown headings, and spreadsheet rows (by header or guessed, MS Project formats), become nested tasks; undated ones chain; one undo step
@@ -138,6 +136,10 @@ Not in release 1. Revisit about two years after launch, if v1 takes off and ther
 - [ ] Cost tracking and budgets (per-task cost, rate, totals per group; budget vs. actual)
 - [ ] Resource planning and workload: owner workload heatmap (one row per owner, one cell per day, coloured by load, to spot overbooking), and similar views
 - [ ] Enterprise edition: volume / site licenses, invoices and purchase orders, silent MSI install for IT departments, perhaps sign-in through the company's identity system (SSO), a no-telemetry / no-cloud privacy statement
+- [ ] Export SVG (the vector PDF's drawing, for editing in design tools)
+- [ ] Regions set on individual tasks (release 1 sets them on groups)
+- [ ] Print / fit to pages
+- [ ] Self-contained interactive HTML export
 - [ ] Groups as shaded bands across tasklist and timeline, with spacing between top-level groups
 - [ ] Calendar (.ics) export of milestones
 - [ ] Task notes (a note per task, shown on its row; carried in MS Project files)

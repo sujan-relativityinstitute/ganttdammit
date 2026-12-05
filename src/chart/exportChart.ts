@@ -3,6 +3,7 @@ import { SF, SS, addDays, plannedSpanOf, daysBetween, inTaskRegion, isDone, isMi
 import { formatDate } from "../entry/dateFormat";
 import { BRAND_GAP, WORDMARK_FONT, WORDMARK_WEIGHT, logoUrl, wordmark } from "../brand";
 import { DAY_OFF_WIDTH, makeAxis, scaleRows, type ZoomLevel } from "./scale";
+import { PdfCanvas, PdfPath } from "./pdfCanvas";
 import { LINK_BEHIND_W, LINK_W, BAR_H, BRACKET_TOP, GHOST_H, GHOST_SKEW, HOL_TAG_TOP, MS_GHOST_RAISE, ghostDrop, milestoneShadow, MS_HALF, MS_SIZE, PIN_RING, ROW_H, bracketPath, lagText, routeLinks, type Box } from "./Chart";
 import { holidayTags } from "./holidayTags";
 import { criticalPath } from "../model/critical";
@@ -84,6 +85,16 @@ const startOfWeek = (d: Date) => addDays(startOfDay(d), -((d.getDay() + 6) % 7))
 
 /** Draws the chart; returns the canvas (WIDTH-ish × as tall as the rows need, at SCALE). */
 export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> {
+  return (await paintChart(input, "png")) as HTMLCanvasElement;
+}
+/**
+ * The chart as a vector PDF: the same drawing, onto a PdfCanvas, so shapes stay sharp at any zoom
+ * and the text (Roboto, embedded) can be selected, searched and copied.
+ */
+export async function chartPdf(input: ExportInput): Promise<Blob> {
+  return ((await paintChart(input, "pdf")) as PdfCanvas).toPdf();
+}
+async function paintChart(input: ExportInput, target: "png" | "pdf"): Promise<HTMLCanvasElement | PdfCanvas> {
   await document.fonts?.load(`${WORDMARK_WEIGHT} 10px ${WORDMARK_FONT}`).catch(() => {});
   await document.fonts?.ready;
   const logoImg = await new Promise<HTMLImageElement | null>((done) => {
@@ -173,11 +184,16 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
   const H = Math.ceil(bodyTop + Math.max(bodyH, ROW_H) + PAD);
   const X = (d: Date) => tlLeft + axis.x(d);
 
+  // Pixels for the PNG, or vector drawing for the PDF: the same calls either way.
+  const pdf = target === "pdf" ? await PdfCanvas.create(W, H) : null;
   const canvas = document.createElement("canvas");
-  canvas.width = W * SCALE;
-  canvas.height = H * SCALE;
-  const ctx = canvas.getContext("2d")!;
-  ctx.scale(SCALE, SCALE);
+  if (!pdf) {
+    canvas.width = W * SCALE;
+    canvas.height = H * SCALE;
+  }
+  const ctx = (pdf ?? canvas.getContext("2d")!) as CanvasRenderingContext2D;
+  if (!pdf) ctx.scale(SCALE, SCALE);
+  const newPath = (d?: string): Path2D => (pdf ? (new PdfPath(d) as unknown as Path2D) : new Path2D(d));
   ctx.fillStyle = T.bg;
   ctx.fillRect(0, 0, W, H);
   const app = document.querySelector(".app");
@@ -345,7 +361,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
   }
 
   const rounded = (x: number, y: number, w: number, h: number, r: number) => {
-    const path = new Path2D();
+    const path = newPath();
     path.roundRect(x, y, w, h, Math.min(r, w / 2));
     return path;
   };
@@ -439,7 +455,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
     ctx.lineJoin = "miter";
     for (const [lid, r] of routes) {
       ctx.strokeStyle = crit?.criticalLinks.has(lid) ? T.critical : T.link;
-      ctx.stroke(new Path2D(r.d));
+      ctx.stroke(newPath(r.d));
       if (dashed) continue;
       const pts = r.head.split(" ").map((xy) => xy.split(",").map(Number));
       ctx.beginPath();
@@ -478,7 +494,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
       const done = rollupProgress(p, id);
       ctx.save();
       ctx.translate(b.left, b.top + BRACKET_TOP + GROUP_DROP);
-      const path = new Path2D(d);
+      const path = newPath(d);
       ctx.fillStyle = T.bracket;
       ctx.fill(path);
       if (done > 0) {
@@ -567,7 +583,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
 
   // ---- where a link passes behind a bar, that stretch dashed on top --------------------------
   ctx.save();
-  const behind = new Path2D();
+  const behind = newPath();
   for (const o of obstacles) if (!o.name) behind.rect(o.left + 2, o.top + 2, Math.max(0, o.right - o.left - 4), Math.max(0, o.bottom - o.top - 4));
   ctx.clip(behind);
   drawLinks(true);
@@ -665,7 +681,7 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
     // the owner, right-aligned in the names column, in a tint of the row's colour (as in the tasklist)
     const own = ownerOf(r), ow = pillW(own);
     if (own) {
-      const px = PAD + namesW - 6 - ow, path = new Path2D();
+      const px = PAD + namesW - 6 - ow, path = newPath();
       path.roundRect(px + 0.5, mid - 8.5, ow - 1, 17, 8.5);
       ctx.fillStyle = mix(ctx, c, T.bg, 0.27);
       ctx.fill(path);
@@ -717,49 +733,9 @@ export async function drawChart(input: ExportInput): Promise<HTMLCanvasElement> 
     ctx.lineTo(Math.round(c.x) + 0.5, bodyTop + bodyH);
     ctx.stroke();
   }
-  return canvas;
+  return pdf ?? canvas;
 }
 
 export const canvasToPng = (c: HTMLCanvasElement) =>
   new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("Couldn't make the PNG"))), "image/png"));
 
-/**
- * A one-page PDF holding the chart as a high-quality JPEG, the page sized to it (CSS px at
- * 96 dpi → points). Built by hand: one image, one page, no library.
- */
-export async function canvasToPdf(c: HTMLCanvasElement): Promise<Blob> {
-  const jpeg = await new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("Couldn't make the PDF"))), "image/jpeg", 0.95));
-  const img = new Uint8Array(await jpeg.arrayBuffer());
-  const wPt = +((c.width / SCALE) * 0.75).toFixed(2), hPt = +((c.height / SCALE) * 0.75).toFixed(2);
-  const enc = new TextEncoder();
-  const parts: Uint8Array[] = [];
-  const offsets: number[] = [];
-  let len = 0;
-  const push = (x: string | Uint8Array) => {
-    const b = typeof x === "string" ? enc.encode(x) : x;
-    parts.push(b);
-    len += b.length;
-  };
-  const obj = (n: number, body: string | (() => void)) => {
-    offsets[n] = len;
-    push(`${n} 0 obj\n`);
-    if (typeof body === "string") push(body);
-    else body();
-    push("\nendobj\n");
-  };
-  const content = `q ${wPt} 0 0 ${hPt} 0 0 cm /Im0 Do Q`;
-  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
-  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wPt} ${hPt}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
-  obj(4, () => {
-    push(`<< /Type /XObject /Subtype /Image /Width ${c.width} /Height ${c.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`);
-    push(img);
-    push("\nendstream");
-  });
-  obj(5, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
-  const xref = len;
-  push(`xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`);
-  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
-  return new Blob(parts as BlobPart[], { type: "application/pdf" });
-}

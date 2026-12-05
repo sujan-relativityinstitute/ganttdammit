@@ -3,7 +3,7 @@ import { setUndoLevels } from "../model/history";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectStore } from "../data";
 import { durationDays, parseDate, parseEntry, parseLength } from "../entry/parseEntry";
-import { canvasToPdf, canvasToPng, drawChart } from "./exportChart";
+import { canvasToPng, chartPdf, drawChart } from "./exportChart";
 import { applyCalendar, calendarKey, holidayLabel, holidayOn, inRegion, isNarrowDay, isWorkday, nextWorkday, prevWorkday, regionName, workdaysBetween, workdaysThrough, type ProjectCalendar } from "../model/calendar";
 import { confirmDialog } from "../confirm";
 import {
@@ -43,7 +43,7 @@ import { OverviewView } from "./Overview";
 import { LinkEditor } from "./LinkEditor";
 import { FindBar } from "./FindBar";
 import { tableToHtml, tableToTsv, taskTable, type Table, type TableCol } from "../interchange/table";
-import { drawOverview } from "./exportOverview";
+import { drawOverview, overviewPdf } from "./exportOverview";
 import { baselineOf, baselineTakenAt, endVariance, hasBaseline, varianceText } from "../model/baseline";
 import { criticalPath } from "../model/critical";
 import { parseOutline } from "../entry/pasteOutline";
@@ -978,10 +978,10 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
     const p = proj.current();
     if (!p) return null;
     if (modeRef.current === "overview") {
-      const c = await drawOverview(buildOverview(p, name), taskColors(p), name);
-      return format === "png" ? canvasToPng(c) : canvasToPdf(c);
+      if (format === "pdf") return overviewPdf(buildOverview(p, name), taskColors(p), name); // vector, selectable text
+      return canvasToPng(await drawOverview(buildOverview(p, name), taskColors(p), name));
     }
-    const canvas = await drawChart({
+    const input = {
       name,
       project: p,
       rows: shownRowsOf(p),
@@ -991,8 +991,9 @@ export function Chart({ store, projectId, zoomLevel, zoomValue, calendar, progre
       calendar,
       columns: shownColumns.map((c) => ({ id: c.id, label: c.label })),
       ownerNames: !document.querySelector(".app")?.classList.contains("no-owners"),
-    });
-    return format === "png" ? canvasToPng(canvas) : canvasToPdf(canvas);
+    };
+    // The PDF is drawn as vectors with real text (pdfCanvas.ts); the PNG as pixels.
+    return format === "png" ? canvasToPng(await drawChart(input)) : chartPdf(input);
   };
   apiRef.current.indent = () => {
     const id = target();

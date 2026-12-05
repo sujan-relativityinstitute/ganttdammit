@@ -1,3 +1,4 @@
+import { PdfCanvas } from "./pdfCanvas";
 /**
  * The Overview drawn for a slide (PNG / PDF / Copy image): 16:9, with the title, the "As of"
  * date, the logo and a legend. The same layout rules as the on-screen view (Overview.tsx):
@@ -61,6 +62,13 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 }
 
 export async function drawOverview(rm: Overview, colors: Map<Id, string>, name: string): Promise<HTMLCanvasElement> {
+  return (await paintOverview(rm, colors, name, "png")) as HTMLCanvasElement;
+}
+/** The Overview slide as a vector PDF (sharp shapes, selectable text): see pdfCanvas.ts. */
+export async function overviewPdf(rm: Overview, colors: Map<Id, string>, name: string): Promise<Blob> {
+  return ((await paintOverview(rm, colors, name, "pdf")) as PdfCanvas).toPdf();
+}
+async function paintOverview(rm: Overview, colors: Map<Id, string>, name: string, target: "png" | "pdf"): Promise<HTMLCanvasElement | PdfCanvas> {
   await document.fonts?.load(`${WORDMARK_WEIGHT} 10px ${WORDMARK_FONT}`).catch(() => {});
   await document.fonts?.ready;
   const logoImg = await new Promise<HTMLImageElement | null>((done) => {
@@ -99,11 +107,14 @@ export async function drawOverview(rm: Overview, colors: Map<Id, string>, name: 
   const rowsH = rowH.reduce((a, b) => a + b, 0);
   const height = Math.max(H, Math.ceil(rowsTop + rowsH + legendH + PAD));
 
+  const pdf = target === "pdf" ? await PdfCanvas.create(W, height) : null;
   const canvas = document.createElement("canvas");
-  canvas.width = W * SCALE;
-  canvas.height = height * SCALE;
-  const ctx = canvas.getContext("2d")!;
-  ctx.scale(SCALE, SCALE);
+  if (!pdf) {
+    canvas.width = W * SCALE;
+    canvas.height = height * SCALE;
+  }
+  const ctx = (pdf ?? canvas.getContext("2d")!) as CanvasRenderingContext2D;
+  if (!pdf) ctx.scale(SCALE, SCALE);
   ctx.fillStyle = T.bg;
   ctx.fillRect(0, 0, W, height);
   ctx.textBaseline = "alphabetic";
@@ -319,5 +330,5 @@ export async function drawOverview(rm: Overview, colors: Map<Id, string>, name: 
   item(() => (diamond(lx + 7, ly, 11, T.palette("blue"), false, false), 14), "Milestone");
   item(() => (diamond(lx + 7, ly, 11, T.palette("blue"), false, true), 14), "Pinned date (deadline)");
 
-  return canvas;
+  return pdf ?? canvas;
 }
